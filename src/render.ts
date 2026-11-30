@@ -25,6 +25,7 @@ export interface ZoneStyle {
     count: number;
     colorMode: ZoneColorMode;
     baseColor: string;
+    reverseShades: boolean;
     colors: string[];
     percents: number[];
 }
@@ -1838,21 +1839,22 @@ function zoneCount(zones: ZoneStyle, model?: BudgetModel): number {
     return Math.max(1, Math.min(5, zones.count));
 }
 
-/** Light → base shades along the bar (near zero is lightest). */
-export function shadeZoneColors(baseColor: string, count: number): string[] {
+/** Light → base shades along the bar (near zero is lightest). Pass reverse for dark → light. */
+export function shadeZoneColors(baseColor: string, count: number, reverse = false): string[] {
     const n = Math.max(1, Math.min(5, count));
     if (n === 1) return [baseColor];
-    return Array.from({ length: n }, (_, index) => {
+    const shades = Array.from({ length: n }, (_, index) => {
         const amount = 0.55 * (1 - index / (n - 1));
         return mix(baseColor, "#FFFFFF", amount);
     });
+    return reverse ? shades.reverse() : shades;
 }
 
 export function resolveZoneColors(zones: ZoneStyle, count: number): string[] {
     if (zones.colorMode === "custom") {
         return Array.from({ length: count }, (_, index) => zones.colors[index] || zones.baseColor || "#118DFF");
     }
-    return shadeZoneColors(zones.baseColor || "#118DFF", count);
+    return shadeZoneColors(zones.baseColor || "#118DFF", count, !!zones.reverseShades);
 }
 
 /** Build stacked bands along the budget axis for the value being drawn (full or highlight). */

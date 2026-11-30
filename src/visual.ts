@@ -429,6 +429,7 @@ export class Visual implements IVisual {
                 mode: choice(zoneState.mode, ["equal", "fields", "percent"], "equal"),
                 colorMode: choice(zoneState.colorMode, ["auto", "custom"], "auto"),
                 baseColor: zoneState.baseColor,
+                reverseShades: zoneState.reverseShades,
                 count: zoneState.count,
                 colors: zoneState.colors,
                 percents: zoneState.percents

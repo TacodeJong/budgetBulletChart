@@ -655,6 +655,7 @@ export interface ZoneCardState {
     mode: string;
     colorMode: string;
     baseColor: string;
+    reverseShades: boolean;
     show: boolean;
 }
 
@@ -664,6 +665,11 @@ class BudgetZonesCard extends formattingSettings.CompositeCard {
     public count = new formattingSettings.NumUpDown({ name: "count", displayName: "Number of zones", value: 3 });
     public colorMode = dropdown("colorMode", "Zone colors", zoneColorModes, 0);
     public baseColor = color("baseColor", "Base color", "#118DFF");
+    public reverseShades = new formattingSettings.ToggleSwitch({
+        name: "reverseShades",
+        displayName: "Reverse shade steps (dark near zero)",
+        value: false
+    });
     public colors = ZONE_COLORS.map((value, index) => color(`zone${index + 1}Color`, `Zone ${index + 1}`, value));
     public percents = [34, 33, 33, 0, 0].map((value, index) => new formattingSettings.NumUpDown({
         name: `zone${index + 1}Percent`,
@@ -682,7 +688,7 @@ class BudgetZonesCard extends formattingSettings.CompositeCard {
         new formattingSettings.Group({
             name: "zonesColors",
             displayName: "Colors",
-            slices: [this.colorMode, this.baseColor, ...this.colors]
+            slices: [this.colorMode, this.baseColor, this.reverseShades, ...this.colors]
         }),
         new formattingSettings.Group({
             name: "zonesPercents",
@@ -702,6 +708,7 @@ class BudgetZonesCard extends formattingSettings.CompositeCard {
         this.groups[2].visible = shown && mode === "percent";
         this.colorMode.visible = shown;
         this.baseColor.visible = shown && colorMode === "auto";
+        this.reverseShades.visible = shown && colorMode === "auto";
         const active = shown
             ? (mode === "fields" ? Math.max(1, Math.min(MAX_ZONES, fieldCount || Number(this.count.value) || 3)) : Math.max(1, Math.min(MAX_ZONES, Math.round(Number(this.count.value) || 3))))
             : 0;
@@ -722,6 +729,7 @@ class BudgetZonesCard extends formattingSettings.CompositeCard {
             mode: enumValue(this.mode.value) || "equal",
             colorMode: enumValue(this.colorMode.value) || "auto",
             baseColor: (this.baseColor.value && this.baseColor.value.value) || "#118DFF",
+            reverseShades: this.reverseShades.value,
             count: Math.max(1, Math.min(MAX_ZONES, Math.round(Number(this.count.value) || 3))),
             colors: this.colors.map(slice => (slice.value && slice.value.value) || "#118DFF"),
             percents: this.percents.map(slice => Math.max(0, Number(slice.value) || 0))

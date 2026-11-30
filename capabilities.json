@@ -274,6 +274,7 @@
         "count": { "type": { "numeric": true } },
         "colorMode": { "type": { "enumeration": [] } },
         "baseColor": { "type": { "fill": { "solid": { "color": true } } } },
+        "reverseShades": { "type": { "bool": true } },
         "zone1Color": { "type": { "fill": { "solid": { "color": true } } } },
         "zone2Color": { "type": { "fill": { "solid": { "color": true } } } },
         "zone3Color": { "type": { "fill": { "solid": { "color": true } } } },
