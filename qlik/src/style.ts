@@ -16,11 +16,14 @@ import {
     ValueFormatters,
     ValueLabelStyle,
     XAxisLabelLength,
-    XAxisOrientation
+    XAxisOrientation,
+    ZoneColorMode,
+    ZoneMode
 } from "../../src/render";
 
 const PAIR_COLORS = ["#A5A5A5", "#118DFF", "#E66C37", "#6B007B", "#E044A7", "#744EC2", "#D9B300", "#197278", "#8A3FFC", "#005D5D"];
 const GROUP_PALETTE = ["#118DFF", "#12239E", "#E66C37", "#6B007B", "#E044A7", "#744EC2", "#D9B300", "#197278"];
+const ZONE_COLORS = ["#F4B183", "#FFE699", "#A9D08E", "#9DC3E6", "#C5A0D5"];
 
 type ValueFormat = "auto" | "compact" | "number" | "percent";
 
@@ -37,6 +40,7 @@ export function styleFromProps(props: Record<string, any>, model: BudgetModel, l
         sharedAxis: props.sharedAxis === true,
         showYAxis: props.showYAxis !== false,
         showGrid: props.showGrid !== false,
+        showPanelTitle: props.showPanelTitle !== false,
         minPlotHeight: num(props.minPlotHeight, 110, 40, 600),
         maxPlotHeight: num(props.maxPlotHeight, 220, 40, 1000),
         minPeriodWidth: num(props.minPeriodWidth, 0, 0, 400),
@@ -60,6 +64,7 @@ export function styleFromProps(props: Record<string, any>, model: BudgetModel, l
         highlightOverrun: props.highlightOverrun === true,
         overrunColor: colorOf(props.overrunColor, "#C4314B"),
         groupColor: groupColor,
+        legendColor: (name, index) => explicitColor(props[`legendValue${index + 1}Color`]) || groupColor(`legend:${name}`),
         legendPosition: choice<LegendPosition>(props.legendPosition, ["top", "bottom", "left", "right", "none"], "top"),
         revenueText: text(props.legendRevenue, "") || `${budgetName} · ${revenueName}`,
         costText: text(props.legendCost, "") || `${budgetName} · ${costName}`,
@@ -106,6 +111,16 @@ export function styleFromProps(props: Record<string, any>, model: BudgetModel, l
             dotFill: colorOf(props.targetDotFill, "#FFFFFF"),
             dotBorderColor: colorOf(props.targetDotBorderColor, "#C4314B"),
             dotBorderWidth: num(props.targetDotBorderWidth, 2, 0, 10)
+        },
+        zones: {
+            show: props.zonesShow === true,
+            mode: choice<ZoneMode>(props.zonesMode, ["equal", "fields", "percent"], "equal"),
+            colorMode: choice<ZoneColorMode>(props.zonesColorMode, ["auto", "custom"], "auto"),
+            baseColor: colorOf(props.zonesBaseColor, "#118DFF"),
+            reverseShades: props.zonesReverse === true,
+            count: Math.round(num(props.zonesCount, 3, 1, 5)),
+            colors: ZONE_COLORS.map((fallback, index) => colorOf(props[`zone${index + 1}Color`], fallback)),
+            percents: [34, 33, 33, 0, 0].map((fallback, index) => num(props[`zone${index + 1}Percent`], fallback, 0, 100))
         },
         xAxis: {
             show: props.xShow !== false,
@@ -160,12 +175,13 @@ export function tooltipRows(cell: import("../../src/model").BudgetCell, model: B
     if (cell.kind === "revenue" || cell.kind === "cost") {
         rows.push({ name: model.names.component, value: cell.kind === "revenue" ? style.revenueName : style.costName });
     }
-    const pairCount = (model.series || []).reduce((max, series) => Math.max(max, series.order + 1), 0);
+    if (cell.legend != null) rows.push({ name: model.names.legend || "Legend", value: cell.legend });
+    const pairCount = new Set((model.series || []).map(series => series.order)).size;
     if (pairCount > 1) rows.push({ name: "Comparison", value: cell.seriesName || `Pair ${(cell.comparisonIndex || 0) + 1}` });
-    rows.push({ name: style.budgetText, value: shown(cell.budgetDisplay, cell.budget, cell.budgetFormat, model, locale) });
-    rows.push({ name: style.actualText, value: shown(cell.actualDisplay, cell.actual, cell.actualFormat, model, locale) });
+    rows.push({ name: cell.budgetName || style.budgetText, value: shown(cell.budgetDisplay, cell.budget, cell.budgetFormat, model, locale) });
+    rows.push({ name: cell.actualName || style.actualText, value: shown(cell.actualDisplay, cell.actual, cell.actualFormat, model, locale) });
     if (model.hasTarget) {
-        rows.push({ name: style.targetText || "Target", value: shown(cell.targetDisplay, cell.target == null ? null : cell.target, cell.targetFormat || cell.budgetFormat, model, locale) });
+        rows.push({ name: cell.targetName || style.targetText || "Target", value: shown(cell.targetDisplay, cell.target == null ? null : cell.target, cell.targetFormat || cell.budgetFormat, model, locale) });
     }
     if (cell.budget != null && cell.actual != null && cell.budget !== 0) {
         rows.push({ name: shareText, value: formatPercent(cell.actual / cell.budget, 1, locale) });
@@ -244,6 +260,14 @@ function groupColor(label: string): string {
     let hash = 0;
     for (let index = 0; index < label.length; index += 1) hash = (hash * 31 + label.charCodeAt(index)) >>> 0;
     return GROUP_PALETTE[hash % GROUP_PALETTE.length];
+}
+
+function explicitColor(value: unknown): string | null {
+    if (typeof value === "string" && value.trim()) return value;
+    if (value && typeof value === "object" && typeof (value as { color?: unknown }).color === "string" && (value as { color: string }).color) {
+        return (value as { color: string }).color;
+    }
+    return null;
 }
 
 function colorOf(value: unknown, fallback: string): string {

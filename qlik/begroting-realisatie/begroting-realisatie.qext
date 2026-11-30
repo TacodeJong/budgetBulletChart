@@ -1,6 +1,6 @@
 {
-  "name": "Budget vs actual YTD",
-  "description": "Annual budget versus cumulative actuals per period, split into revenue and costs, with one panel per group.",
+  "name": "Budget bullet chart",
+  "description": "Annual budget versus year-to-date actuals, with revenue and cost split, legend coloring, and budget zones.",
   "type": "visualization",
   "version": "1.0.0",
   "author": "T. de Jong",

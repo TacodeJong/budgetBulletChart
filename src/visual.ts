@@ -161,6 +161,7 @@ export class Visual implements IVisual {
             selectedKeys: this.selectedKeys,
             handlers: {
                 select: (cell, multi) => this.select(cell, multi),
+                selectCategory: (cells, multi) => this.selectCategory(cells, multi),
                 clear: () => this.clearSelection(),
                 tooltip: (cell, x, y) => this.showTooltip(cell, style, x, y),
                 hideTooltip: () => this.hideTooltip(),
@@ -179,7 +180,17 @@ export class Visual implements IVisual {
 
     private select(cell: BudgetCell, multi: boolean): void {
         if (!cell.selectionId) return;
-        const result = this.selectionManager.select(cell.selectionId as any, multi) as any;
+        this.applySelection(cell.selectionId as any, multi);
+    }
+
+    private selectCategory(cells: BudgetCell[], multi: boolean): void {
+        const ids = cells.map(cell => cell.selectionId).filter((id): id is NonNullable<typeof id> => !!id);
+        if (!ids.length) return;
+        this.applySelection(ids.length === 1 ? ids[0] as any : ids as any, multi);
+    }
+
+    private applySelection(selection: unknown, multi: boolean): void {
+        const result = this.selectionManager.select(selection as any, multi) as any;
         if (result && typeof result.then === "function") {
             result.then((ids: { getKey(): string }[]) => {
                 if (ids) this.selectedKeys = new Set(ids.map(id => id.getKey()));
@@ -227,14 +238,16 @@ export class Visual implements IVisual {
             const index = cell.comparisonIndex || 0;
             items.push({ displayName: "Comparison", value: cell.seriesName || `Pair ${index + 1}` });
         }
-        items.push({ displayName: style.budgetText, value: this.tooltipNumber(cell.budget, cell.budgetFormat) });
-        items.push({ displayName: style.actualText, value: this.tooltipNumber(cell.actual, cell.actualFormat) });
+        const budgetLabel = cell.budgetName || style.budgetText;
+        const actualLabel = cell.actualName || style.actualText;
+        items.push({ displayName: budgetLabel, value: this.tooltipNumber(cell.budget, cell.budgetFormat) });
+        items.push({ displayName: actualLabel, value: this.tooltipNumber(cell.actual, cell.actualFormat) });
         if (this.model.hasHighlights) {
-            items.push({ displayName: `${style.budgetText} (highlighted)`, value: this.tooltipNumber(cell.budgetHighlight == null ? null : cell.budgetHighlight, cell.budgetFormat) });
-            items.push({ displayName: `${style.actualText} (highlighted)`, value: this.tooltipNumber(cell.actualHighlight == null ? null : cell.actualHighlight, cell.actualFormat) });
+            items.push({ displayName: `${budgetLabel} (highlighted)`, value: this.tooltipNumber(cell.budgetHighlight == null ? null : cell.budgetHighlight, cell.budgetFormat) });
+            items.push({ displayName: `${actualLabel} (highlighted)`, value: this.tooltipNumber(cell.actualHighlight == null ? null : cell.actualHighlight, cell.actualFormat) });
         }
         if (this.model.hasTarget) {
-            const targetName = textValue(legend.targetLabel.value, style.targetText || "Target");
+            const targetName = textValue(legend.targetLabel.value, cell.targetName || style.targetText || "Target");
             items.push({ displayName: targetName, value: this.tooltipNumber(cell.target == null ? null : cell.target, cell.targetFormat || cell.budgetFormat) });
         }
         if (cell.budget != null && cell.actual != null && cell.budget !== 0) {
@@ -323,7 +336,7 @@ export class Visual implements IVisual {
     }
 
     private readStyle(): ChartStyle {
-        const { layout, bars, xAxis, colors, legend, labels, budgetLabel, actualLabel, target, budgetZones } = this.settings;
+        const { layout, grouping, bars, xAxis, colors, legend, labels, budgetLabel, actualLabel, target, budgetZones } = this.settings;
         const palette = this.host.colorPalette;
         const { revenue: revenueName, cost: costName } = this.componentNames();
         const budgetName = this.model.names.budget || "Budget";
@@ -336,6 +349,7 @@ export class Visual implements IVisual {
             sharedAxis: layout.sharedAxis.value,
             showYAxis: layout.showYAxis.value,
             showGrid: layout.showGrid.value,
+            showPanelTitle: grouping.showPanelTitle.value !== false,
             minPlotHeight: numberValue(layout.minPlotHeight.value, 110, 40, 600),
             maxPlotHeight: numberValue(layout.maxPlotHeight.value, 220, 40, 1000),
             minPeriodWidth: numberValue(layout.minPeriodWidth.value, 0, 0, 400),

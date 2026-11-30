@@ -1,4 +1,6 @@
 import { CubeCell, CubeData, buildFromCube, optionsFromProps } from "./cube";
+import { resolveZoneBands } from "../../src/render";
+import { styleFromProps } from "./style";
 
 declare const process: { exit(code: number): void };
 
@@ -111,7 +113,7 @@ const percent = buildFromCube(data(
 check("percent hint and formatted tooltip text", percent.percentHint === true && percent.panels[0].cells[0].budgetDisplay === "50.0%");
 
 const missing = buildFromCube(data([], [], []), base);
-check("missing fields explain how to map them", missing.hasPeriodRole === false && /period levels/.test(missing.emptyBody || ""));
+check("missing fields explain how to map them", missing.hasPeriodRole === false && /category levels/.test(missing.emptyBody || ""));
 
 const combined = buildFromCube(data(
     ["Periode", "Indeling"],
@@ -122,6 +124,31 @@ const combined = buildFromCube(data(
     ]
 ), { ...base, hasComponent: false, combineGroups: true, totalGroupName: "Totaal" });
 check("combined groups sum into one panel", combined.panels.length === 1 && combined.panels[0].label === "Totaal" && combined.panels[0].cells[0].budget === 15);
+
+const bothPairs = buildFromCube(data(
+    ["Periode", "Onderdeel"],
+    [{ title: "Budget A" }, { title: "Actual A" }, { title: "Budget B" }, { title: "Actual B" }],
+    [{ dims: [dim("jan", 1, 1), dim("Opbrengsten", 1)], measures: [meas(10), meas(4), meas(8), meas(3)] }]
+), { ...base, hasGroup: false, pairCount: 2 });
+check("pairs without a revenue or cost name both stay", bothPairs.panels[0].cells.length === 2 && bothPairs.panels[0].cells[1].budget === 8);
+
+const legend = buildFromCube(data(
+    ["Periode", "Soort"],
+    [{ title: "Begroting" }, { title: "Realisatie" }, { title: "Grens 1" }, { title: "Grens 2" }],
+    [
+        { dims: [dim("jan", 1, 1), dim("Subsidie", 1)], measures: [meas(100), meas(40), meas(30), meas(80)] },
+        { dims: [dim("jan", 1, 1), dim("Heffing", 2)], measures: [meas(50), meas(20), meas(15), meas(40)] }
+    ]
+), { ...base, hasGroup: false, hasComponent: false, hasLegend: true, zoneMeasureCount: 2 });
+check("legend field splits one category into two bars", legend.panels[0].cells.map(cell => cell.legend).join("|") === "Subsidie|Heffing");
+check("legend values are listed for the legend", (legend.legendValues || []).map(value => value.name).join("|") === "Subsidie|Heffing");
+check("zone measures stay on the bar", (legend.panels[0].cells[0].zones || []).join("|") === "30|80");
+check("zone field names", (legend.zoneFieldNames || []).join("|") === "Grens 1|Grens 2");
+
+const equal = resolveZoneBands(legend.panels[0].cells[0], 90, styleFromProps({ zonesShow: true, zonesMode: "equal", zonesCount: 3 }, legend, "nl-NL"), legend, "#118DFF");
+check("equal zones split the budget into three bands", equal.length === 3 && equal[2].to === 90);
+const fromFields = resolveZoneBands(legend.panels[0].cells[0], 100, styleFromProps({ zonesShow: true, zonesMode: "fields" }, legend, "nl-NL"), legend, "#118DFF");
+check("field zones use the thresholds", fromFields.map(band => band.to).join("|") === "30|80|100");
 
 function basicRows() {
     return [

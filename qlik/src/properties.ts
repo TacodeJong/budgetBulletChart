@@ -54,7 +54,24 @@ function section(label: string, items: Record<string, Item>): Item {
     return { type: "items", label, items };
 }
 
+const zonesOn = (data: any) => data.props && data.props.zonesShow === true;
 const horizontal = (data: any) => data.props && data.props.orientation === "horizontal";
+const ZONE_COLORS = ["#F4B183", "#FFE699", "#A9D08E", "#9DC3E6", "#C5A0D5"];
+
+function zoneFields(): Record<string, Item> {
+    const items: Record<string, Item> = {};
+    const percents = [34, 33, 33, 0, 0];
+    for (let index = 1; index <= 5; index += 1) {
+        items[`color${index}`] = colorItem(`zone${index}Color`, `Zone ${index}`, ZONE_COLORS[index - 1], (data) => zonesOn(data) && data.props.zonesColorMode === "custom" && activeZones(data) >= index);
+        items[`percent${index}`] = slider(`zone${index}Percent`, `Zone ${index} (%)`, 0, 100, percents[index - 1], (data) => zonesOn(data) && data.props.zonesMode === "percent" && activeZones(data) >= index);
+    }
+    return items;
+}
+
+function activeZones(data: any): number {
+    const count = Number(data.props && (data.props.zonesMode === "fields" ? data.props.zoneMeasureCount : data.props.zonesCount));
+    return Math.max(1, Math.min(5, isFinite(count) && count > 0 ? count : 3));
+}
 const vertical = (data: any) => !data.props || data.props.orientation !== "horizontal";
 const actualBar = (data: any) => !data.props || data.props.actualStyle !== "marker";
 const beside = (data: any) => actualBar(data) && data.props && data.props.actualBarPosition === "beside";
@@ -117,8 +134,8 @@ export function definition(): Item {
         type: "items",
         component: "accordion",
         items: {
-            dimensions: { uses: "dimensions", min: 1, max: 8 },
-            measures: { uses: "measures", min: 1, max: 40 },
+            dimensions: { uses: "dimensions", min: 1, max: 9 },
+            measures: { uses: "measures", min: 1, max: 50 },
             sorting: { uses: "sorting" },
             addons: {
                 uses: "addons",
@@ -129,19 +146,22 @@ export function definition(): Item {
             dataMap: section("Data mapping", {
                 about: {
                     component: "text",
-                    label: "Dimensions, in order: period levels, then group, then component. Measures, in order: budget, actual, and target if enabled, repeated for each pair. Extra measures become tooltip fields."
+                    label: "Dimensions, in order: category levels, then the small multiple, then the component, then the legend field if enabled. Measures, in order: budget, actual, and target if enabled, repeated for each pair, then the zone measures, then tooltip fields."
                 },
-                periodDimensions: integer("periodDimensions", "Period dimensions", 1, 6, 1),
-                hasGroup: toggle("hasGroup", "Next dimension is the group", true),
+                periodDimensions: integer("periodDimensions", "Category dimensions", 1, 6, 1),
+                hasGroup: toggle("hasGroup", "Next dimension is the small multiple", true),
                 hasComponent: toggle("hasComponent", "Next dimension is the component", true),
+                hasLegend: toggle("hasLegend", "Next dimension is the legend", false),
                 pairCount: integer("pairCount", "Comparison pairs", 1, 10, 1),
                 hasTarget: toggle("hasTarget", "Each pair has a target measure", false),
+                zoneMeasureCount: integer("zoneMeasureCount", "Zone measures", 0, 5, 0),
                 panelMode: dropdown("panelMode", "Small multiples", [["split", "One panel per small multiple"], ["combine", "Combine into one panel"]], "split"),
+                showPanelTitle: toggle("showPanelTitle", "Show panel title", true),
                 groupSort: dropdown("groupSort", "Sort panels", [["alpha", "Alphabetical"], ["data", "Load order"], ["budget", "Largest budget first"], ["actual", "Largest actual first"]], "alpha"),
                 periodSort: dropdown("periodSort", "Sort periods", [["auto", "Auto"], ["asc", "Ascending"], ["desc", "Descending"], ["data", "Load order"]], "auto"),
                 componentMode: dropdown("componentMode", "Components", [["split", "Revenue and costs side by side"], ["revenue", "Revenue only"], ["cost", "Costs only"], ["net", "Net result (revenue minus costs)"]], "split"),
                 revenueValues: textItem("revenueValues", "Revenue values (comma separated)", "opbrengst, baten, inkomst, omzet, revenue, income"),
-                totalGroupName: textItem("totalGroupName", "Panel title without small multiples", "Totaal"),
+                totalGroupName: textItem("totalGroupName", "Panel title without small multiples", "Totaal", (data) => !data.props || data.props.showPanelTitle !== false),
                 revenueName: textItem("revenueName", "Revenue name", ""),
                 costName: textItem("costName", "Cost name", ""),
                 ...pairFields("name")
@@ -155,7 +175,7 @@ export function definition(): Item {
                 showGrid: toggle("showGrid", "Show gridlines", true),
                 minPlotHeight: integer("minPlotHeight", "Minimum panel height", 40, 600, 110),
                 maxPlotHeight: integer("maxPlotHeight", "Maximum panel height", 40, 1000, 220),
-                minPeriodWidth: integer("minPeriodWidth", "Minimum period size (0 = fit)", 0, 400, 0)
+                minPeriodWidth: integer("minPeriodWidth", "Minimum category size (0 = fit)", 0, 400, 0)
             }),
             bars: section("Bars", {
                 budgetStyle: dropdown("budgetStyle", "Budget style", [["solid", "Solid"], ["light", "Light"], ["outline", "Outline"]], "solid"),
@@ -168,6 +188,14 @@ export function definition(): Item {
                 actualRadius: slider("actualRadius", "Actual corner radius", 0, 20, 0),
                 periodGap: slider("periodGap", "Gap between periods (%)", 0, 80, 40),
                 kindGap: slider("kindGap", "Revenue–cost gap (%)", 0, 60, 0, split)
+            }),
+            zones: section("Budget zones", {
+                zonesShow: toggle("zonesShow", "Split budget into zones", false),
+                zonesMode: dropdown("zonesMode", "Zone sizes", [["equal", "Equal split of budget"], ["fields", "From zone measures"], ["percent", "Fixed % of budget"]], "equal", zonesOn),
+                zonesCount: integer("zonesCount", "Number of zones", 1, 5, 3, (data) => zonesOn(data) && (!data.props || data.props.zonesMode !== "fields")),
+                zonesColorMode: dropdown("zonesColorMode", "Zone colors", [["auto", "Auto shades from each bar color"], ["custom", "Custom color per zone"]], "auto", zonesOn),
+                zonesReverse: toggle("zonesReverse", "Reverse shade steps (dark near zero)", false, (data) => zonesOn(data) && (!data.props || data.props.zonesColorMode !== "custom")),
+                ...zoneFields()
             }),
             axis: section("Category axis", {
                 xShow: toggle("xShow", "Period labels", true),
@@ -282,13 +310,25 @@ export const DEFAULT_PROPS: Record<string, unknown> = {
     hasGroup: true,
     hasComponent: true,
     pairCount: 1,
-    hasTarget: false,
+    hasLegend: false,
+    zoneMeasureCount: 0,
+    zonesShow: false,
+    zonesMode: "equal",
+    zonesCount: 3,
+    zonesColorMode: "auto",
+    zonesReverse: false,
+    zone1Percent: 34,
+    zone2Percent: 33,
+    zone3Percent: 33,
+    zone4Percent: 0,
+    zone5Percent: 0,
     panelMode: "split",
     groupSort: "alpha",
     periodSort: "auto",
     componentMode: "split",
     revenueValues: "opbrengst, baten, inkomst, omzet, revenue, income",
     totalGroupName: "Totaal",
+    showPanelTitle: true,
     orientation: "vertical",
     arrangement: "stack",
     columns: 0,

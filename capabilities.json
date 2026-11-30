@@ -2,10 +2,10 @@
   "supportsKeyboardFocus": true,
   "dataRoles": [
     {
-      "displayName": "Period",
+      "displayName": "Category",
       "name": "period",
       "kind": "Grouping",
-      "description": "One bar group per period. Add a date hierarchy or several fields (year, quarter, month) to drill down; expand all down shows the levels as a nested axis."
+      "description": "One bar group per category value (e.g. period, Bedrijf, Programma). Add several fields or a hierarchy to drill down; expand all down shows levels as a nested axis."
     },
     {
       "displayName": "Small multiples",
@@ -126,6 +126,7 @@
         "periodSort": { "type": { "enumeration": [] } },
         "componentMode": { "type": { "enumeration": [] } },
         "revenueValues": { "type": { "text": true } },
+        "showPanelTitle": { "type": { "bool": true } },
         "totalGroupName": { "type": { "text": true } }
       }
     },

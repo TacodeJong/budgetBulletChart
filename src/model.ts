@@ -41,6 +41,12 @@ export interface BudgetCell {
     budget: number | null;
     actual: number | null;
     target?: number | null;
+    /** Display name of this cell's Budget measure (per comparison pair). */
+    budgetName?: string;
+    /** Display name of this cell's Actual measure (per comparison pair). */
+    actualName?: string;
+    /** Display name of this cell's Target measure (per comparison pair). */
+    targetName?: string;
     budgetFormat: string | null;
     actualFormat: string | null;
     targetFormat?: string | null;
@@ -226,10 +232,6 @@ export function buildModel(dataView: any, host: ModelHost, options: ModelOptions
     const rowCount = periodCol.values ? periodCol.values.length : 0;
     const comparisonCount = Math.max(budgetCols.length, actualCols.length, 1);
 
-    const yearPairs = comparisonCount === 2 && differOnlyByNumbers(
-        comparisonName(comparisonColumn(budgetCols, 0), comparisonColumn(actualCols, 0), 0),
-        comparisonName(comparisonColumn(budgetCols, 1), comparisonColumn(actualCols, 1), 1)
-    );
     for (let row = 0; row < rowCount; row += 1) {
         const raws = periodCols.map(column => readValue(column, row));
         if (raws.every(raw => raw == null || raw === "")) continue;
@@ -278,9 +280,11 @@ export function buildModel(dataView: any, host: ModelHost, options: ModelOptions
         for (let comparisonIndex = 0; comparisonIndex < comparisonCount; comparisonIndex += 1) {
             const budgetCol = comparisonColumn(budgetCols, comparisonIndex);
             const actualCol = comparisonColumn(actualCols, comparisonIndex);
+            // Only skip when the measure name itself encodes revenue/cost (e.g. "Begroting kosten").
+            // Do not map pair index → kind: multiple Budget fields are comparison pairs and should
+            // all appear for every Component value.
             const namedKind = measurePairKind(budgetCol, actualCol, options.revenueValues);
-            const fallbackKind = comparisonCount === 2 && !yearPairs ? (comparisonIndex === 0 ? "revenue" : "cost") : null;
-            if (component && (namedKind || fallbackKind) && component !== (namedKind || fallbackKind)) continue;
+            if (component && namedKind && component !== namedKind) continue;
 
             const budget = scale(readNumber(budgetCol, row), sign);
             const actual = scale(readNumber(actualCol, row), sign);
@@ -333,6 +337,9 @@ export function buildModel(dataView: any, host: ModelHost, options: ModelOptions
                 budget,
                 actual,
                 target,
+                budgetName: columnName(budgetCol, "") || undefined,
+                actualName: columnName(actualCol, "") || undefined,
+                targetName: columnName(targetCol, "") || undefined,
                 budgetFormat,
                 actualFormat,
                 targetFormat,
@@ -501,11 +508,6 @@ function readNumber(column: any, index: number): number | null {
 function comparisonColumn(columns: any[], index: number): any {
     if (!columns.length) return null;
     return columns.length === 1 ? columns[0] : columns[index] || null;
-}
-
-function differOnlyByNumbers(left: string, right: string): boolean {
-    const stem = (name: string) => (name || "").toLowerCase().replace(/[-+]?\s*\d+\s*(jr|yr|y)?\b/g, "").replace(/\s+/g, " ").trim();
-    return left !== right && stem(left) === stem(right);
 }
 
 function measurePairKind(budgetColumn: any, actualColumn: any, revenueValues: string[]): "revenue" | "cost" | null {

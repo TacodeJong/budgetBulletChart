@@ -8,6 +8,7 @@ import {
     PeriodSort,
     SeriesKind,
     classifyKind,
+    comparisonPairCount,
     emptyModel,
     isPercentFormat,
     parseRevenueValues
@@ -46,8 +47,10 @@ export interface CubeOptions {
     periodDimensions: number;
     hasGroup: boolean;
     hasComponent: boolean;
+    hasLegend: boolean;
     pairCount: number;
     hasTarget: boolean;
+    zoneMeasureCount: number;
     totalGroupName: string;
     combineGroups: boolean;
     groupSort: GroupSort;
@@ -60,9 +63,11 @@ export interface CubeOptions {
 interface Draft extends BudgetCell {
     periodKey: string;
     order: number;
+    fieldName?: string;
+    pairName?: string;
 }
 
-const START_HELP = "Add dimensions in this order: one or more period levels (year, quarter, month), then a group, then a component such as Opbrengsten or Kosten. Add measures in this order: budget, actual, and target when Target is on. Repeat that set for every comparison pair. Measures after the pairs are shown in the tooltip. Set Data mapping so the counts match the fields you added.";
+const START_HELP = "Add dimensions in this order: category levels, then a small-multiple group, then a component such as Opbrengsten or Kosten, then a legend field if you turn that on. Add measures in this order: budget, actual, and target when Target is on. Repeat that set for every comparison pair. Zone measures come next when Zone measures is greater than zero. Measures after that are shown in the tooltip.";
 const EMPTY_HELP = "There are no rows with a period for the current selections.";
 
 export function cubeFromLayout(layout: any): CubeData {
@@ -92,8 +97,10 @@ export function optionsFromProps(props: Record<string, any>): CubeOptions {
         periodDimensions: clampInt(props.periodDimensions, 1, 1, 6),
         hasGroup: props.hasGroup !== false,
         hasComponent: props.hasComponent !== false,
+        hasLegend: props.hasLegend === true,
         pairCount: clampInt(props.pairCount, 1, 1, 10),
         hasTarget: props.hasTarget === true,
+        zoneMeasureCount: clampInt(props.zoneMeasureCount, 0, 0, 5),
         totalGroupName: text(props.totalGroupName, "Totaal"),
         combineGroups: props.panelMode === "combine",
         groupSort: choice<GroupSort>(props.groupSort, ["alpha", "data", "budget", "actual"], "alpha"),
@@ -112,9 +119,12 @@ export function buildFromCube(data: CubeData, options: CubeOptions): BudgetModel
     let cursor = periodCount;
     const groupIndex = options.hasGroup && cursor < dimensions.length ? cursor++ : -1;
     const componentIndex = options.hasComponent && cursor < dimensions.length ? cursor++ : -1;
+    const legendIndex = options.hasLegend && cursor < dimensions.length ? cursor++ : -1;
     const stride = options.hasTarget ? 3 : 2;
     const pairCount = Math.max(1, options.pairCount);
-    const usedMeasures = pairCount * stride;
+    const zoneStart = pairCount * stride;
+    const zoneCount = Math.min(options.zoneMeasureCount, Math.max(0, measures.length - zoneStart));
+    const usedMeasures = zoneStart + zoneCount;
 
     model.hasPeriodRole = periodCount > 0 && dimensions.length > 0;
     model.hasValueRole = measures.length > 0;
@@ -124,12 +134,15 @@ export function buildFromCube(data: CubeData, options: CubeOptions): BudgetModel
         period: dimensions.slice(0, periodCount).map(column => column.title).filter(Boolean).join(" / ") || model.names.period,
         group: groupIndex >= 0 ? dimensions[groupIndex].title : model.names.group,
         component: componentIndex >= 0 ? dimensions[componentIndex].title : model.names.component,
+        legend: legendIndex >= 0 ? dimensions[legendIndex].title : "Legend",
         budget: measureTitle(measures, 0, model.names.budget),
         actual: measureTitle(measures, 1, model.names.actual),
         target: options.hasTarget ? measureTitle(measures, 2, model.names.target || "Target") : model.names.target,
         revenue: model.names.revenue,
         cost: model.names.cost
     };
+    model.zoneFieldCount = zoneCount;
+    model.zoneFieldNames = measures.slice(zoneStart, usedMeasures).map((column, index) => column.title || `Zone ${index + 1}`);
     model.emptyTitle = !model.hasPeriodRole || !model.hasValueRole ? "Add fields to get started" : "No data";
     model.emptyBody = !model.hasPeriodRole || !model.hasValueRole ? START_HELP : EMPTY_HELP;
     if (!model.hasPeriodRole || !model.hasValueRole) return model;
@@ -139,9 +152,11 @@ export function buildFromCube(data: CubeData, options: CubeOptions): BudgetModel
     const cells = new Map<string, Draft>();
     let numericPeriods = true;
     let percentHint = false;
+    const legendValues = new Map<string, { name: string; index: number }>();
     const selectionDims = periodIndexes(periodCount)
         .concat(!options.combineGroups && groupIndex >= 0 ? [groupIndex] : [])
-        .concat(mode !== "net" && componentIndex >= 0 ? [componentIndex] : []);
+        .concat(mode !== "net" && componentIndex >= 0 ? [componentIndex] : [])
+        .concat(legendIndex >= 0 ? [legendIndex] : []);
 
     data.rows.forEach(row => {
         const periodCells = periodIndexes(periodCount).map(index => row.dims[index] || blankCell());
@@ -166,6 +181,20 @@ export function buildFromCube(data: CubeData, options: CubeOptions): BudgetModel
         const group = options.combineGroups || groupIndex < 0
             ? options.totalGroupName
             : (row.dims[groupIndex] && row.dims[groupIndex].text) || options.totalGroupName;
+        let legend: string | undefined;
+        let legendValueIndex: number | undefined;
+        if (legendIndex >= 0) {
+            legend = (row.dims[legendIndex] && row.dims[legendIndex].text) || "(Blank)";
+            let entry = legendValues.get(legend);
+            if (!entry) {
+                entry = { name: legend, index: legendValues.size };
+                legendValues.set(legend, entry);
+            }
+            legendValueIndex = entry.index;
+        }
+        const zones = zoneCount
+            ? Array.from({ length: zoneCount }, (_, index) => scale(readNumber(row.measures[zoneStart + index]), sign))
+            : undefined;
 
         for (let pair = 0; pair < pairCount; pair += 1) {
             const budgetIndex = pair * stride;
@@ -174,8 +203,7 @@ export function buildFromCube(data: CubeData, options: CubeOptions): BudgetModel
             const budgetColumn = measures[budgetIndex] || null;
             const actualColumn = measures[actualIndex] || null;
             const namedKind = measurePairKind(budgetColumn, actualColumn, options.revenueValues);
-            const fallbackKind = pairCount === 2 ? (pair === 0 ? "revenue" : "cost") : null;
-            if (component && (namedKind || fallbackKind) && component !== (namedKind || fallbackKind)) continue;
+            if (component && namedKind && component !== namedKind) continue;
 
             const budget = scale(readNumber(row.measures[budgetIndex]), sign);
             const actual = scale(readNumber(row.measures[actualIndex]), sign);
@@ -186,9 +214,10 @@ export function buildFromCube(data: CubeData, options: CubeOptions): BudgetModel
             const targetFormat = targetIndex >= 0 && measures[targetIndex] ? measures[targetIndex].format : null;
             if (target != null) model.hasTarget = true;
             if (isPercentFormat(budgetFormat) || isPercentFormat(actualFormat)) percentHint = true;
-            const seriesKey = `${kind}:${pair}`;
+            const seriesKey = legend == null ? `${kind}:${pair}` : `${kind}:${pair}:${legend}`;
             const customName = (options.pairNames[pair] || "").trim();
             const fieldName = (budgetColumn && budgetColumn.title) || (actualColumn && actualColumn.title) || `Pair ${pair + 1}`;
+            const pairName = customName || fieldName;
             const key = `${group}\u0001${periodKey}\u0001${seriesKey}`;
             const highlighted = selectionDims.every(index => isSelected(row.dims[index]));
             const existing = cells.get(key);
@@ -200,6 +229,7 @@ export function buildFromCube(data: CubeData, options: CubeOptions): BudgetModel
                 existing.actualFormat = existing.actualFormat || actualFormat;
                 existing.targetFormat = existing.targetFormat || targetFormat;
                 existing.highlighted = existing.highlighted || highlighted;
+                existing.zones = mergeZones(existing.zones, zones);
                 if (!existing.budgetDisplay) existing.budgetDisplay = displayOf(row.measures[budgetIndex]);
                 if (!existing.actualDisplay) existing.actualDisplay = displayOf(row.measures[actualIndex]);
                 if (!existing.targetDisplay && targetIndex >= 0) existing.targetDisplay = displayOf(row.measures[targetIndex]);
@@ -220,11 +250,19 @@ export function buildFromCube(data: CubeData, options: CubeOptions): BudgetModel
                 order: cells.size,
                 kind,
                 seriesKey,
-                seriesName: customName || fieldName,
+                seriesName: legend == null ? pairName : legend,
+                fieldName,
+                pairName,
                 comparisonIndex: pair,
+                legend,
+                legendIndex: legendValueIndex,
                 budget,
                 actual,
                 target,
+                budgetName: (budgetColumn && budgetColumn.title) || undefined,
+                actualName: (actualColumn && actualColumn.title) || undefined,
+                targetName: targetIndex >= 0 && measures[targetIndex] ? measures[targetIndex].title : undefined,
+                zones: zones ? zones.slice() : undefined,
                 budgetFormat,
                 actualFormat,
                 targetFormat,
@@ -260,7 +298,10 @@ export function buildFromCube(data: CubeData, options: CubeOptions): BudgetModel
                 key: seriesKey,
                 kind: draft.kind,
                 name: draft.seriesName || `Series ${(draft.comparisonIndex || 0) + 1}`,
-                fieldName: draft.seriesName,
+                fieldName: draft.fieldName,
+                pairName: draft.pairName,
+                legend: draft.legend,
+                legendIndex: draft.legendIndex,
                 order: draft.comparisonIndex || 0
             });
         }
@@ -287,12 +328,26 @@ export function buildFromCube(data: CubeData, options: CubeOptions): BudgetModel
         && Array.from(cells.values()).some(cell => !cell.highlighted);
     model.kinds = KIND_ORDER.filter(kind => kinds.has(kind));
     model.series = Array.from(series.values()).sort((left, right) =>
-        KIND_ORDER.indexOf(left.kind) - KIND_ORDER.indexOf(right.kind) || left.order - right.order);
+        KIND_ORDER.indexOf(left.kind) - KIND_ORDER.indexOf(right.kind) || left.order - right.order
+        || (left.legendIndex || 0) - (right.legendIndex || 0));
+    if (legendIndex >= 0) {
+        model.legendValues = Array.from(legendValues.values()).map(value => ({
+            name: value.name,
+            color: null,
+            selectionId: null
+        }));
+        if (comparisonPairCount(model) > 1) {
+            model.series.forEach(item => { item.name = `${item.pairName} · ${item.legend}`; });
+            const names = new Map(model.series.map(item => [item.key, item.name]));
+            panels.forEach(entry => entry.panel.cells.forEach(cell => { cell.seriesName = names.get(cell.seriesKey || "") || cell.seriesName; }));
+        }
+    }
     model.panels = sortPanels(Array.from(panels.values()), options.groupSort);
     model.panels.forEach(panel => panel.cells.sort((left, right) =>
         left.periodIndex - right.periodIndex
         || KIND_ORDER.indexOf(left.kind) - KIND_ORDER.indexOf(right.kind)
-        || (left.comparisonIndex || 0) - (right.comparisonIndex || 0)));
+        || (left.comparisonIndex || 0) - (right.comparisonIndex || 0)
+        || (left.legendIndex || 0) - (right.legendIndex || 0)));
     return model;
 }
 
@@ -305,7 +360,16 @@ function stripDraft(draft: Draft): BudgetCell {
     const cell = { ...draft };
     delete (cell as Partial<Draft>).periodKey;
     delete (cell as Partial<Draft>).order;
+    delete (cell as Partial<Draft>).fieldName;
+    delete (cell as Partial<Draft>).pairName;
     return cell;
+}
+
+function mergeZones(left: (number | null)[] | undefined, right: (number | null)[] | undefined): (number | null)[] | undefined {
+    if (!right || !right.length) return left;
+    if (!left || !left.length) return right.slice();
+    const length = Math.max(left.length, right.length);
+    return Array.from({ length }, (_, index) => addNullable(left[index] == null ? null : left[index], right[index] == null ? null : right[index]));
 }
 
 interface PeriodInfo {

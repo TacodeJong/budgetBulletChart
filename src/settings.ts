@@ -26,8 +26,8 @@ const zoneModes = options(
     ["Fixed % of budget", "percent"]
 );
 const zoneColorModes = options(
-    ["Auto shades from one color", "auto"],
-    ["Custom color per zone", "custom"]
+    ["Auto shades from each bar color", "auto"],
+    ["Custom color per zone (shared)", "custom"]
 );
 const legendPositions = options(["Top", "top"], ["Bottom", "bottom"], ["Left", "left"], ["Right", "right"], ["Off", "none"]);
 const MAX_ZONES = 5;
@@ -112,7 +112,7 @@ class LayoutCard extends formattingSettings.CompositeCard {
     public showGrid = new formattingSettings.ToggleSwitch({ name: "showGrid", displayName: "Show gridlines", value: true });
     public minPlotHeight = new formattingSettings.NumUpDown({ name: "minPlotHeight", displayName: "Minimum panel height", value: 110 });
     public maxPlotHeight = new formattingSettings.NumUpDown({ name: "maxPlotHeight", displayName: "Maximum panel height", value: 220 });
-    public minPeriodWidth = new formattingSettings.NumUpDown({ name: "minPeriodWidth", displayName: "Minimum period width (0 = fit)", value: 0 });
+    public minPeriodWidth = new formattingSettings.NumUpDown({ name: "minPeriodWidth", displayName: "Minimum category width (0 = fit)", value: 0 });
 
     name: string = "layout";
     displayName: string = "Layout";
@@ -134,8 +134,9 @@ class LayoutCard extends formattingSettings.CompositeCard {
 class GroupingCard extends formattingSettings.CompositeCard {
     public panelMode = dropdown("panelMode", "Small multiples", panelModes);
     public groupSort = dropdown("groupSort", "Sort panels", groupSorts);
-    public periodSort = dropdown("periodSort", "Sort periods", periodSorts);
+    public periodSort = dropdown("periodSort", "Sort categories", periodSorts);
     public componentMode = dropdown("componentMode", "Components", componentModes);
+    public showPanelTitle = new formattingSettings.ToggleSwitch({ name: "showPanelTitle", displayName: "Show panel title", value: true });
     public revenueValues = textInput("revenueValues", "Revenue values (comma separated)", "opbrengst, baten, inkomst, omzet, revenue, income");
     public totalGroupName = textInput("totalGroupName", "Panel title without small multiples", "Totaal");
 
@@ -145,7 +146,7 @@ class GroupingCard extends formattingSettings.CompositeCard {
         new formattingSettings.Group({
             name: "groupingMain",
             displayName: "Panels",
-            slices: [this.panelMode, this.groupSort, this.periodSort, this.componentMode]
+            slices: [this.panelMode, this.showPanelTitle, this.groupSort, this.periodSort, this.componentMode]
         }),
         new formattingSettings.Group({
             name: "groupingNames",
@@ -163,7 +164,7 @@ class BarsCard extends formattingSettings.CompositeCard {
     public actualRatio = slider("actualRatio", "Actual width (% of budget bar)", 38, 5, 100);
     public actualPosition = dropdown("actualPosition", "Actual position", actualPositions);
     public actualGap = slider("actualGap", "Budget–actual gap (px)", 3, 0, 30);
-    public periodGap = slider("periodGap", "Gap between periods (%)", 40, 0, 80);
+    public periodGap = slider("periodGap", "Gap between categories (%)", 40, 0, 80);
     public kindGap = slider("kindGap", "Revenue–cost gap (%)", 0, 0, 60);
     public budgetRadius = slider("budgetRadius", "Budget corner radius", 0, 0, 20);
     public actualRadius = slider("actualRadius", "Actual corner radius", 0, 0, 20);
@@ -230,7 +231,7 @@ class ComparisonCard extends formattingSettings.SimpleCard {
 }
 
 class XAxisCard extends formattingSettings.CompositeCard {
-    public show = new formattingSettings.ToggleSwitch({ name: "show", displayName: "Period labels", value: true });
+    public show = new formattingSettings.ToggleSwitch({ name: "show", displayName: "Category labels", value: true });
     public fontFamily = new formattingSettings.FontPicker({ name: "fontFamily", displayName: "Font", value: "Segoe UI" });
     public fontSize = new formattingSettings.NumUpDown({ name: "fontSize", displayName: "Font size", value: 10 });
     public bold = new formattingSettings.ToggleSwitch({ name: "bold", displayName: "Bold", value: false });
@@ -664,7 +665,7 @@ class BudgetZonesCard extends formattingSettings.CompositeCard {
     public mode = dropdown("mode", "Zone sizes", zoneModes, 0);
     public count = new formattingSettings.NumUpDown({ name: "count", displayName: "Number of zones", value: 3 });
     public colorMode = dropdown("colorMode", "Zone colors", zoneColorModes, 0);
-    public baseColor = color("baseColor", "Base color", "#118DFF");
+    public baseColor = color("baseColor", "Fallback base color", "#118DFF");
     public reverseShades = new formattingSettings.ToggleSwitch({
         name: "reverseShades",
         displayName: "Reverse shade steps (dark near zero)",
@@ -707,7 +708,8 @@ class BudgetZonesCard extends formattingSettings.CompositeCard {
         this.groups[1].visible = shown;
         this.groups[2].visible = shown && mode === "percent";
         this.colorMode.visible = shown;
-        this.baseColor.visible = shown && colorMode === "auto";
+        // Auto shades from each budget bar's own color (pair / component / group).
+        this.baseColor.visible = false;
         this.reverseShades.visible = shown && colorMode === "auto";
         const active = shown
             ? (mode === "fields" ? Math.max(1, Math.min(MAX_ZONES, fieldCount || Number(this.count.value) || 3)) : Math.max(1, Math.min(MAX_ZONES, Math.round(Number(this.count.value) || 3))))
@@ -795,7 +797,9 @@ export class VisualSettings extends formattingSettings.Model {
         const horizontal = this.isHorizontal();
         this.layout.sharedAxis.displayName = horizontal ? "Same value axis for all panels" : "Same y-axis for all panels";
         this.layout.showYAxis.displayName = horizontal ? "Show value axis labels" : "Show y-axis labels";
-        this.layout.minPeriodWidth.displayName = horizontal ? "Minimum period height (0 = fit)" : "Minimum period width (0 = fit)";
+        this.layout.minPlotHeight.displayName = horizontal ? "Minimum plot height" : "Minimum panel height";
+        this.layout.maxPlotHeight.displayName = horizontal ? "Maximum plot height" : "Maximum panel height";
+        this.layout.minPeriodWidth.displayName = horizontal ? "Minimum category height (0 = fit)" : "Minimum category width (0 = fit)";
         const actualBar = enumValue(this.bars.actualStyle.value) === "bar";
         this.bars.actualRatio.visible = actualBar;
         this.bars.actualPosition.visible = actualBar;
@@ -803,6 +807,7 @@ export class VisualSettings extends formattingSettings.Model {
         const auto = enumValue(this.labels.valueFormat.value) === "auto";
         this.labels.displayUnits.visible = auto;
         this.bars.kindGap.visible = enumValue(this.grouping.componentMode.value) === "split";
+        this.grouping.totalGroupName.visible = this.grouping.showPanelTitle.value;
         this.budgetLabel.applyVisibility(horizontal);
         this.actualLabel.applyVisibility(horizontal);
         const actualShown = enumValue(this.actualLabel.show.value) !== "none";

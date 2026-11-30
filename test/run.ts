@@ -1,6 +1,6 @@
 import { axisLabel, barLabel, formatSi, tooltipValue } from "../src/format";
 import { ModelOptions, buildModel, classifyKind, comparisonPairCount, defaultOptions, isPercentFormat, parseRevenueValues } from "../src/model";
-import { ChartStyle, axisHeight, barGeometry, barPath, columnCount, computeLayout, fixedAngle, horizontalBarPath, isOverrun, labelSide, labelsCrowded, mix, outerSide, resolveZoneBands, shadeZoneColors, rotatedLabelHeight, periodLabels, periodSpans, seriesSlotsFor, slotsFor, LabelPlacer } from "../src/render";
+import { ChartStyle, axisHeight, barGeometry, barPath, columnCount, computeLayout, computeHorizontalLayout, fixedAngle, horizontalBarPath, horizontalLabelOrigin, horizontalOutsideEdge, isOverrun, labelSide, labelsCrowded, mix, outerSide, resolveZoneBands, resolveZoneColors, shadeZoneColors, rotatedLabelHeight, periodLabels, periodSpans, seriesSlotsFor, slotsFor, LabelPlacer } from "../src/render";
 import { bandScale, nice, panelScale } from "../src/scale";
 
 const assert = {
@@ -80,6 +80,19 @@ const autoBands = resolveZoneBands({}, 90, {
     zones: { show: true, mode: "equal", colorMode: "auto", baseColor: "#118DFF", reverseShades: false, count: 3, colors: [], percents: [] }
 });
 assert.deepEqual(autoBands.map(band => band.color), shadeZoneColors("#118DFF", 3));
+
+const pairBands = resolveZoneBands({}, 90, {
+    zones: { show: true, mode: "equal", colorMode: "auto", baseColor: "#118DFF", reverseShades: false, count: 3, colors: [], percents: [] }
+}, undefined, "#E66C37");
+assert.deepEqual(pairBands.map(band => band.color), shadeZoneColors("#E66C37", 3));
+assert.deepEqual(
+    resolveZoneColors({ show: true, mode: "equal", colorMode: "auto", baseColor: "#118DFF", reverseShades: false, count: 3, colors: [], percents: [] }, 3, "#00AA00"),
+    shadeZoneColors("#00AA00", 3)
+);
+assert.deepEqual(
+    resolveZoneColors({ show: true, mode: "equal", colorMode: "custom", baseColor: "#118DFF", reverseShades: false, count: 2, colors: ["#a", "#b"], percents: [] }, 2, "#E66C37"),
+    ["#a", "#b"]
+);
 
 assert.equal(resolveZoneBands({}, 100, { zones: { show: false, mode: "equal", colorMode: "auto", baseColor: "#118DFF", reverseShades: false, count: 3, colors: [], percents: [] } }).length, 0);
 
@@ -171,6 +184,7 @@ assert.deepEqual(costA.map(cell => cell.latest), [false, false, true]);
 assert.equal(costA[0].actual, null);
 assert.equal(model.panels[1].cells[0].selectionKey, "1|B|Opbrengsten");
 
+// Multiple Budget fields are comparison pairs: each pair appears for every Component value.
 const separateBudgets = buildModel({
     categorical: {
         categories: [
@@ -178,20 +192,39 @@ const separateBudgets = buildModel({
             column("component", "Onderdeel", ["Opbrengsten", "Kosten", "Opbrengsten", "Kosten"])
         ],
         values: [
-            column("budget", "First budget (name is irrelevant)", [100, 999, 120, 999], "€ #,0"),
-            column("budget", "Second budget", [999, 70, 999, 80], "€ #,0"),
-            column("actual", "First actual", [20, 999, 40, 999], "€ #,0"),
-            column("actual", "Second actual", [999, 15, 999, 35], "€ #,0")
+            column("budget", "Budget pair A", [100, 70, 120, 80], "€ #,0"),
+            column("budget", "Budget pair B", [110, 75, 130, 85], "€ #,0"),
+            column("actual", "Actual pair A", [20, 15, 40, 35], "€ #,0"),
+            column("actual", "Actual pair B", [22, 16, 42, 36], "€ #,0")
         ]
     }
 }, host, options());
 const separateRevenue = separateBudgets.panels[0].cells.filter(cell => cell.kind === "revenue");
 const separateCosts = separateBudgets.panels[0].cells.filter(cell => cell.kind === "cost");
-assert.deepEqual(separateRevenue.map(cell => cell.budget), [100, 120]);
-assert.deepEqual(separateCosts.map(cell => cell.budget), [70, 80]);
-assert.deepEqual(separateRevenue.map(cell => cell.actual), [20, 40]);
-assert.deepEqual(separateCosts.map(cell => cell.actual), [15, 35]);
+assert.deepEqual(separateRevenue.map(cell => [cell.seriesName, cell.budget]), [
+    ["Budget pair A", 100], ["Budget pair B", 110], ["Budget pair A", 120], ["Budget pair B", 130]
+]);
+assert.deepEqual(separateCosts.map(cell => [cell.seriesName, cell.budget]), [
+    ["Budget pair A", 70], ["Budget pair B", 75], ["Budget pair A", 80], ["Budget pair B", 85]
+]);
+assert.equal(comparisonPairCount(separateBudgets), 2);
 assert.equal(separateRevenue[0].budgetFormat, "€ #,0");
+
+// Measure names that encode cost/revenue still limit which Component rows they apply to.
+const namedCostOnly = buildModel({
+    categorical: {
+        categories: [
+            column("period", "Periode", [1, 1]),
+            column("component", "Onderdeel", ["Opbrengsten", "Kosten"])
+        ],
+        values: [
+            column("budget", "Begroting kosten", [999, 70]),
+            column("actual", "Realisatie kosten", [999, 15])
+        ]
+    }
+}, host, options());
+assert.deepEqual(namedCostOnly.kinds, ["cost"]);
+assert.deepEqual(namedCostOnly.panels[0].cells.map(cell => cell.budget), [70]);
 
 const singleCostPair = buildModel({
     categorical: {
@@ -300,6 +333,30 @@ const yearsWithComponent = buildModel({
     }
 }, host, options());
 assert.deepEqual(yearsWithComponent.panels[0].cells.map(cell => [cell.kind, cell.budget]), [["revenue", 10], ["revenue", 12], ["cost", 8], ["cost", 9]]);
+
+const twoBudgetsWithComponent = buildModel({
+    categorical: {
+        categories: [column("period", "Periode", [1, 1]), column("component", "Onderdeel", ["Opbrengsten", "Kosten"])],
+        values: [
+            column("budget", "Budget huidige", [100, 80]),
+            column("budget", "Budget vorig", [90, 70]),
+            column("actual", "Actual", [40, 30])
+        ]
+    }
+}, host, options());
+assert.deepEqual(twoBudgetsWithComponent.panels[0].cells.map(cell => [cell.kind, cell.seriesName, cell.budget]), [
+    ["revenue", "Budget huidige", 100],
+    ["revenue", "Budget vorig", 90],
+    ["cost", "Budget huidige", 80],
+    ["cost", "Budget vorig", 70]
+]);
+assert.equal(comparisonPairCount(twoBudgetsWithComponent), 2);
+assert.deepEqual(twoBudgetsWithComponent.panels[0].cells.map(cell => [cell.budgetName, cell.actualName]), [
+    ["Budget huidige", "Actual"],
+    ["Budget vorig", "Actual"],
+    ["Budget huidige", "Actual"],
+    ["Budget vorig", "Actual"]
+]);
 
 const legendColumn = column("legend", "Soort", ["Personeel", "Materieel", "Personeel", "Materieel"], undefined,
     [{ colors: { legendFill: { solid: { color: "#123456" } } } }, null, null, null]);
@@ -424,6 +481,13 @@ assert.deepEqual(periodLabels(["januari", "februari"], 30, chars), ["jan", "feb"
 assert.deepEqual(periodLabels(["januari", "februari"], 8, chars), ["j", "f"]);
 assert.deepEqual(periodLabels(["Kwrt 1", "Kwrt 2"], 20, chars), ["1", "2"]);
 assert.deepEqual(periodLabels(["10", "11", "12", "13"], 5, chars), ["10", "", "12", ""]);
+const hStyle = { arrangement: "stack", columns: 0, legendPosition: "top", showYAxis: true, sharedAxis: false, minPlotHeight: 110, maxPlotHeight: 220, minPeriodWidth: 0, fontSize: 10, xAxis: { show: true, fontSize: 10, showParents: true, showTitle: false, pairFontSize: 10 } } as ChartStyle;
+const hFit = computeHorizontalLayout(3, 1, 1, hStyle, 800, 600, 80, 40, 0);
+assert.equal(hFit.plotHeight <= 220, true);
+assert.equal(hFit.plotHeight >= 110, true);
+const hTallRows = computeHorizontalLayout(4, 1, 1, { ...hStyle, minPeriodWidth: 50, maxPlotHeight: 120 }, 800, 400, 80, 40, 0);
+assert.equal(hTallRows.plotHeight >= 200, true);
+
 const narrow = computeLayout(36, 4, { arrangement: "grid", columns: 2, legendPosition: "top", showYAxis: true, sharedAxis: false, minPlotHeight: 110, maxPlotHeight: 220, minPeriodWidth: 0, fontSize: 10 } as ChartStyle, 800, 600, 40, 2, false);
 assert.equal(narrow.width <= 800, true);
 const tight = computeLayout(6, 2, { arrangement: "stack", columns: 0, legendPosition: "top", showYAxis: true, sharedAxis: false, minPlotHeight: 110, maxPlotHeight: 220, minPeriodWidth: 65, fontSize: 10 } as ChartStyle, 800, 600, 40, 1, false);
@@ -491,6 +555,13 @@ assert.equal(mix("#000000", "#FFFFFF", 0.5), "#808080");
 assert.equal(horizontalBarPath(0, 10, 50, 0, 0), "M0,0H50V10H0Z");
 assert.equal(horizontalBarPath(0, 10, 50, 0, 3), "M0,0H47A3,3 0 0 1 50,3V7A3,3 0 0 1 47,10H0Z");
 assert.equal(horizontalBarPath(0, 10, 20, 60, 2).startsWith("M60,0H22"), true);
+
+assert.equal(horizontalLabelOrigin(120, 0, 1, 40).left >= 120, true);
+assert.equal(horizontalLabelOrigin(0, 0, 1, 80).left, 6);
+assert.equal(horizontalLabelOrigin(0.05, 0, 1, 80).left, 6);
+assert.equal(horizontalLabelOrigin(0, 0, -1, 80).left, 6);
+assert.equal(horizontalLabelOrigin(40, 0, 1, 20).left > 40, true);
+assert.equal(horizontalOutsideEdge(0, 0, 0, 1) >= 0, true);
 
 const flag = { highlightOverrun: true };
 assert.equal(isOverrun({ budget: 100, actual: 120 }, flag), true);

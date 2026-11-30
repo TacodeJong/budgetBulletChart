@@ -16,7 +16,7 @@ export function createExtension(qlik?: { currApp?: (owner: unknown) => any }) {
                 qMeasures: [],
                 qSuppressMissing: true,
                 qSuppressZero: false,
-                qInitialDataFetch: [{ qTop: 0, qLeft: 0, qWidth: 50, qHeight: 200 }]
+                qInitialDataFetch: [{ qTop: 0, qLeft: 0, qWidth: 60, qHeight: 166 }]
             },
             props: DEFAULT_PROPS
         },
@@ -49,6 +49,7 @@ export function createExtension(qlik?: { currApp?: (owner: unknown) => any }) {
                 selectedKeys: new Set<string>(),
                 handlers: {
                     select: (cell, multi) => selectCell(api, cell, multi),
+                    selectCategory: (cells, multi) => selectPoints(api, sharedPoints(cells), multi),
                     clear: () => clearSelections(api),
                     tooltip: (cell, x, y) => showTip(cell, model, style, text(props.shareText, "% van jaarbegroting"), locale, x, y),
                     hideTooltip: hideTip,
@@ -103,6 +104,18 @@ function requestMore(api: any, node: HTMLElement, layout: any): void {
 
 function selectCell(api: any, cell: BudgetCell, toggle: boolean): void {
     const points = ((cell.selectionId as { points?: { dim: number; elem: number }[] } | null) || {}).points || [];
+    selectPoints(api, points, toggle);
+}
+
+function sharedPoints(cells: BudgetCell[]): { dim: number; elem: number }[] {
+    const first = ((cells[0] && cells[0].selectionId) as { points?: { dim: number; elem: number }[] } | null)?.points || [];
+    return first.filter(point => cells.every(cell => {
+        const points = ((cell.selectionId as { points?: { dim: number; elem: number }[] } | null) || {}).points || [];
+        return points.some(other => other.dim === point.dim && other.elem === point.elem);
+    }));
+}
+
+function selectPoints(api: any, points: { dim: number; elem: number }[], toggle: boolean): void {
     let chain: Promise<unknown> = Promise.resolve();
     points.forEach(point => {
         chain = chain.then(() => selectDimension(api, point.dim, point.elem, toggle));

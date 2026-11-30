@@ -105,6 +105,7 @@ export interface ChartStyle {
     sharedAxis: boolean;
     showYAxis: boolean;
     showGrid: boolean;
+    showPanelTitle?: boolean;
     minPlotHeight: number;
     maxPlotHeight: number;
     minPeriodWidth: number;
@@ -192,6 +193,7 @@ export interface ActualLabelStyle extends ValueLabelStyle {
 
 export interface RenderHandlers {
     select(cell: BudgetCell, multi: boolean): void;
+    selectCategory(cells: BudgetCell[], multi: boolean): void;
     clear(): void;
     tooltip(cell: BudgetCell, x: number, y: number): void;
     hideTooltip(): void;
@@ -214,6 +216,7 @@ export interface Layout {
     plotWidth: number;
     plotHeight: number;
     panelHeight: number;
+    panelHeader: number;
     kindRow: boolean;
     comparisonRow: boolean;
     periodTop: number;
@@ -325,7 +328,7 @@ export function rotatedLabelHeight(labelWidth: number, fontSize: number, angle: 
     return Math.ceil(labelWidth * Math.sin(radians) + fontSize * Math.cos(radians)) + 8;
 }
 
-export function computeLayout(periodCount: number, panelCount: number, style: ChartStyle, width: number, height: number, axisWidth: number, levelCount = 1, kindRow = true, sideMargins: SideMargins = { left: 0, right: 0 }, comparisonRow = false, labelAngle = 0, labelHeight?: number, legendWidth = 0, pairAngle = 0, pairHeight?: number): Layout {
+export function computeLayout(periodCount: number, panelCount: number, style: ChartStyle, width: number, height: number, axisWidth: number, levelCount = 1, kindRow = true, sideMargins: SideMargins = { left: 0, right: 0 }, comparisonRow = false, labelAngle = 0, labelHeight?: number, legendWidth = 0, pairAngle = 0, pairHeight?: number, panelHeader = HEADER): Layout {
     const xAxis = xAxisOf(style);
     const fontSize = xAxis.fontSize || 10;
     const periodLabelHeight = labelHeight == null ? fontSize + 6 : labelHeight;
@@ -349,9 +352,9 @@ export function computeLayout(periodCount: number, panelCount: number, style: Ch
     const minPlot = Math.max(40, style.minPlotHeight);
     const maxPlot = Math.max(minPlot, style.maxPlotHeight);
     const viewportHeight = Math.max(200, height);
-    const fitted = (viewportHeight - legendTop - BOTTOM - legendBottom - (rows - 1) * GAP) / rows - HEADER - axis;
+    const fitted = (viewportHeight - legendTop - BOTTOM - legendBottom - (rows - 1) * GAP) / rows - panelHeader - axis;
     const plotHeight = Math.floor(clamp(fitted, minPlot, maxPlot));
-    const panelHeight = HEADER + plotHeight + axis;
+    const panelHeight = panelHeader + plotHeight + axis;
     const panelsHeight = rows * panelHeight + (rows - 1) * GAP;
     const contentHeight = legendTop + panelsHeight + BOTTOM + legendBottom;
     const scrollsDown = contentHeight > viewportHeight || viewportHeight > height;
@@ -380,6 +383,7 @@ export function computeLayout(periodCount: number, panelCount: number, style: Ch
         plotWidth,
         plotHeight,
         panelHeight,
+        panelHeader,
         kindRow,
         comparisonRow,
         periodTop: periodLabelTop(kindRow, fontSize, comparisonRow, xAxis.pairFontSize, pairRowHeight),
@@ -387,7 +391,7 @@ export function computeLayout(periodCount: number, panelCount: number, style: Ch
         pairAngle,
         pairRowHeight,
         periodLabelHeight,
-        legendY: style.legendPosition === "bottom" ? legendTop + panelsHeight + 14 : sideLegend ? legendTop + HEADER : 10,
+        legendY: style.legendPosition === "bottom" ? legendTop + panelsHeight + 14 : sideLegend ? legendTop + panelHeader : 10,
         legendX: legendLeft ? 8 : legendRight ? panelsRight + 8 : firstLeft,
         legendVertical: sideLegend,
         positions
@@ -448,6 +452,7 @@ export function renderChart(target: HTMLElement, input: RenderInput): void {
     const levels = Math.max(1, model.levelCount);
     const series = seriesOf(model);
     const xAxis = xAxisOf(style);
+    const panelHeader = style.showPanelTitle === false ? 0 : HEADER;
     const comparisonRow = xAxis.showPairs
         && model.kinds.some(kind => series.filter(item => item.kind === kind).length > 1);
     const slots = seriesSlotsFor(series, model.kinds, style.groupWidth, style.kindGap);
@@ -465,7 +470,7 @@ export function renderChart(target: HTMLElement, input: RenderInput): void {
         const labelHeight = rotatedLabelHeight(rotatedWidth, xAxis.fontSize, angle);
         const pairHeight = pairAngle ? rotatedLabelHeight(pairWidth, xAxis.pairFontSize, pairAngle) : undefined;
         const sized = (axisWidth: number, kinds: boolean) => computeLayout(model.periods.length, model.panels.length, style, input.width, input.height,
-            axisWidth, levels, kinds, sideMargins, comparisonRow, angle, labelHeight, legendWidth, pairAngle, pairHeight);
+            axisWidth, levels, kinds, sideMargins, comparisonRow, angle, labelHeight, legendWidth, pairAngle, pairHeight, panelHeader);
         const provisional = sized(40, multipleKinds);
         const scales = buildScales(model, provisional.plotHeight, style.sharedAxis);
         const axisWidth = style.showYAxis ? measureAxis(model, scales, style) : 0;
@@ -739,6 +744,7 @@ export interface HorizontalLayout {
     plotWidth: number;
     plotHeight: number;
     panelHeight: number;
+    panelHeader: number;
     labelArea: number;
     rightMargin: number;
     axisHeight: number;
@@ -794,7 +800,7 @@ function horizontalRightMargin(model: BudgetModel, style: ChartStyle): number {
     return Math.ceil(Math.min(260, margin) + RIGHT);
 }
 
-export function computeHorizontalLayout(periodCount: number, panelCount: number, slotCount: number, style: ChartStyle, width: number, height: number, labelArea: number, rightMargin: number, legendWidth = 0): HorizontalLayout {
+export function computeHorizontalLayout(periodCount: number, panelCount: number, slotCount: number, style: ChartStyle, width: number, height: number, labelArea: number, rightMargin: number, legendWidth = 0, panelHeader = HEADER): HorizontalLayout {
     const axis = xAxisOf(style);
     const groups = Math.max(1, panelCount);
     const columns = columnCount(style, groups, width);
@@ -805,13 +811,15 @@ export function computeHorizontalLayout(periodCount: number, panelCount: number,
     const legendLeft = style.legendPosition === "left" ? legendWidth : 0;
     const legendRight = style.legendPosition === "right" ? legendWidth : 0;
     const axisHeight = style.showYAxis ? style.fontSize + 10 : 6;
+    // Same idea as vertical minPeriodWidth: user min/max panel size, then category min can expand (scroll).
     const rowMin = Math.max(style.minPeriodWidth, Math.max(1, slotCount) * 7 + 6, axis.fontSize + 6);
-    const minPlot = Math.max(40, style.minPlotHeight, Math.max(1, periodCount) * rowMin);
-    const maxPlot = Math.max(minPlot, style.maxPlotHeight, Math.max(1, periodCount) * (Math.max(1, slotCount) * 18 + 8));
+    const neededForCategories = Math.max(1, periodCount) * rowMin;
+    const minPlot = Math.max(40, style.minPlotHeight);
+    const maxPlot = Math.max(minPlot, style.maxPlotHeight);
     const viewportHeight = Math.max(200, height);
-    const fitted = (viewportHeight - legendTop - BOTTOM - legendBottom - (rows - 1) * GAP) / rows - HEADER - axisHeight;
-    const plotHeight = Math.floor(clamp(fitted, minPlot, maxPlot));
-    const panelHeight = HEADER + plotHeight + axisHeight;
+    const fitted = (viewportHeight - legendTop - BOTTOM - legendBottom - (rows - 1) * GAP) / rows - panelHeader - axisHeight;
+    const plotHeight = Math.floor(Math.max(clamp(fitted, minPlot, maxPlot), neededForCategories));
+    const panelHeight = panelHeader + plotHeight + axisHeight;
     const panelsHeight = rows * panelHeight + (rows - 1) * GAP;
     const contentHeight = legendTop + panelsHeight + BOTTOM + legendBottom;
     const scrollsDown = contentHeight > viewportHeight || viewportHeight > height;
@@ -839,11 +847,12 @@ export function computeHorizontalLayout(periodCount: number, panelCount: number,
         plotWidth,
         plotHeight,
         panelHeight,
+        panelHeader,
         labelArea,
         rightMargin,
         axisHeight,
         legendX: legendLeft ? 8 : legendRight ? panelsRight + 8 : INNER_LEFT,
-        legendY: style.legendPosition === "bottom" ? legendTop + panelsHeight + 14 : sideLegend ? legendTop + HEADER : 10,
+        legendY: style.legendPosition === "bottom" ? legendTop + panelsHeight + 14 : sideLegend ? legendTop + panelHeader : 10,
         legendVertical: sideLegend,
         positions
     };
@@ -878,7 +887,8 @@ function renderHorizontal(target: HTMLElement, input: RenderInput): void {
     const columns = horizontalColumns(model, style, pairRow, kindRow);
     const rightMargin = horizontalRightMargin(model, style);
     const legendWidth = measureLegendWidth(model, style);
-    const layout = computeHorizontalLayout(model.periods.length, model.panels.length, slots.size, style, input.width, input.height, columns.area, rightMargin, legendWidth);
+    const panelHeader = style.showPanelTitle === false ? 0 : HEADER;
+    const layout = computeHorizontalLayout(model.periods.length, model.panels.length, slots.size, style, input.width, input.height, columns.area, rightMargin, legendWidth, panelHeader);
     const root = createRoot(target, input, layout.width, layout.height);
     if (style.legendPosition !== "none") drawLegend(root, model, style, layout as unknown as Layout, legendWidth);
     const band = bandScale(model.periods.length, layout.plotHeight, 0.1, 0.04);
@@ -891,13 +901,16 @@ function drawHorizontalPanel(root: SVGSVGElement, panel: BudgetPanel, index: num
     const axis = xAxisOf(style);
     const position = layout.positions[index];
     const panelGroup = group(root, position.x, position.y);
-    panelGroup.appendChild(text(fit(panel.label, layout.plotWidth + layout.labelArea, style.fontSize + 2, "bold", style.fontFamily, style.fontItalic), -layout.labelArea, 0, {
-        size: style.fontSize + 2,
-        weight: "bold",
-        fill: "#222222",
-        baseline: "top"
-    }));
-    const plot = group(panelGroup, 0, HEADER);
+    const header = layout.panelHeader;
+    if (header && (panel.label || "").trim()) {
+        panelGroup.appendChild(text(fit(panel.label, layout.plotWidth + layout.labelArea, style.fontSize + 2, "bold", style.fontFamily, style.fontItalic), -layout.labelArea, 0, {
+            size: style.fontSize + 2,
+            weight: "bold",
+            fill: "#222222",
+            baseline: "top"
+        }));
+    }
+    const plot = group(panelGroup, 0, header);
     const format = panelFormat(panel);
     const showAxisLabels = style.showYAxis;
     x.ticks.forEach(tick => {
@@ -912,7 +925,7 @@ function drawHorizontalPanel(root: SVGSVGElement, panel: BudgetPanel, index: num
     const zero = x.map(0);
     if (axis.showLine) plot.appendChild(svg("line", { x1: zero, x2: zero, y1: 0, y2: layout.plotHeight, stroke: axis.lineColor, "pointer-events": "none" }));
 
-    drawHorizontalCategories(plot, model, layout, columns, band, style);
+    drawHorizontalCategories(plot, model, layout, columns, band, style, panel, input);
 
     const bars = svg("g", {});
     const labels = svg("g", { "pointer-events": "none" });
@@ -925,7 +938,16 @@ function drawHorizontalPanel(root: SVGSVGElement, panel: BudgetPanel, index: num
     });
 }
 
-function drawHorizontalCategories(plot: SVGGElement, model: BudgetModel, layout: HorizontalLayout, columns: HorizontalColumns, band: BandScale, style: ChartStyle): void {
+function drawHorizontalCategories(
+    plot: SVGGElement,
+    model: BudgetModel,
+    layout: HorizontalLayout,
+    columns: HorizontalColumns,
+    band: BandScale,
+    style: ChartStyle,
+    panel: BudgetPanel,
+    input: RenderInput
+): void {
     const axis = xAxisOf(style);
     const weight = axis.bold ? "bold" : "normal";
     const font = { size: axis.fontSize, fill: axis.color, family: axis.fontFamily, italic: axis.italic, underline: axis.underline, weight };
@@ -938,9 +960,20 @@ function drawHorizontalCategories(plot: SVGGElement, model: BudgetModel, layout:
         const every = Math.max(1, Math.ceil((axis.fontSize + 2) / Math.max(1, band.step)));
         periodLevelLabels(model).forEach((value, periodIndex) => {
             if (!value || periodIndex % every) return;
-            plot.appendChild(text(fit(value, columns.period, axis.fontSize, weight, axis.fontFamily, axis.italic), edge, band.x(periodIndex) + band.bandwidth / 2, {
+            const cy = band.x(periodIndex) + band.bandwidth / 2;
+            plot.appendChild(text(fit(value, columns.period, axis.fontSize, weight, axis.fontFamily, axis.italic), edge, cy, {
                 ...font, anchor: "end", baseline: "middle"
             }));
+            plot.appendChild(categoryHit(
+                edge - columns.period,
+                band.x(periodIndex) - (band.step - band.bandwidth) / 2,
+                columns.period + 8,
+                band.step,
+                indexesFrom(periodIndex, periodIndex),
+                panel,
+                input,
+                value
+            ));
         });
         edge -= columns.period + LABEL_GAP;
         for (let level = depth - 2; level >= 0 && axis.showParents; level -= 1) {
@@ -951,6 +984,7 @@ function drawHorizontalCategories(plot: SVGGElement, model: BudgetModel, layout:
                 plot.appendChild(text(fit(span.label, width, axis.fontSize, axis.bold ? "bold" : "600", axis.fontFamily, axis.italic), edge, (top + bottom) / 2, {
                     ...font, weight: axis.bold ? "bold" : "600", anchor: "end", baseline: "middle"
                 }));
+                plot.appendChild(categoryHit(edge - width, top, width + 8, bottom - top, indexesFrom(span.first, span.last), panel, input, span.label));
                 if (spanIndex > 0 && axis.showSeparators) {
                     plot.appendChild(svg("line", { x1: edge - width, x2: layout.plotWidth, y1: top, y2: top, stroke: "#E1DFDD", "pointer-events": "none" }));
                 }
@@ -975,7 +1009,7 @@ interface LabelPart {
     options: ValueLabelStyle;
 }
 
-function drawCombinedLabel(parent: SVGGElement, placed: LabelPlacer, parts: LabelPart[], edge: number, rowY: number, side: number): void {
+function drawCombinedLabel(parent: SVGGElement, placed: LabelPlacer, parts: LabelPart[], edge: number, rowY: number, side: number, zero: number): void {
     const pieces = parts.filter(part => part.content).map(part => {
         const weight = weightOf(part.options);
         const content = part.content.replace(/ /g, "\u00A0");
@@ -985,7 +1019,8 @@ function drawCombinedLabel(parent: SVGGElement, placed: LabelPlacer, parts: Labe
     const extra = Math.max(...pieces.map(piece => boxExtent(piece.options.box)));
     const total = pieces.reduce((sum, piece) => sum + piece.width, 0);
     const height = Math.max(...pieces.map(piece => piece.options.fontSize * 1.2)) + extra * 2;
-    const left = side > 0 ? edge + 4 + extra : edge - 4 - extra - total;
+    const placedAt = horizontalLabelOrigin(edge, zero, side, total, extra);
+    const left = placedAt.left;
     const top = placed.place({ x: left - extra, y: rowY - height / 2, width: total + extra * 2, height }, 0);
     const y = top + height / 2;
     let cursor = left;
@@ -999,6 +1034,38 @@ function drawCombinedLabel(parent: SVGGElement, placed: LabelPlacer, parts: Labe
         parent.appendChild(node);
         cursor += piece.width;
     });
+}
+
+/**
+ * Place an outside label just past the bar tip, always on the value side of zero.
+ * Short/zero bars keep the label to the right of the axis (not over category labels).
+ */
+export function horizontalLabelOrigin(tip: number, zero: number, side: number, labelWidth: number, extra = 0): { left: number; anchor: number; side: number } {
+    const gap = 4 + extra;
+    // Screen direction: positive values grow away from zero toward +x after the horizontal flip.
+    const dir = Math.abs(tip - zero) > 0.5 ? (tip >= zero ? 1 : -1) : (side >= 0 ? 1 : -1);
+    let anchor = tip + dir * gap;
+    let left = dir > 0 ? anchor : anchor - labelWidth;
+    // Never draw into the category gutter (x < 0); park short-bar labels just inside the plot.
+    const minLeft = 6;
+    if (left < minLeft) {
+        left = minLeft;
+        anchor = dir > 0 ? left : left + labelWidth;
+    }
+    if (dir < 0 && left + labelWidth > zero - gap && tip <= zero + 0.5) {
+        // Negative bar stuck at the axis: flip label into the plot to the right of zero.
+        left = Math.max(minLeft, zero + gap);
+        anchor = left;
+        return { left, anchor, side: 1 };
+    }
+    return { left, anchor, side: dir };
+}
+
+/** @deprecated Use horizontalLabelOrigin; kept for tests. */
+export function horizontalOutsideEdge(from: number, outerEdge: number, zero: number, side: number, minExtent = 8): number {
+    const tip = (from - zero) * side >= (outerEdge - zero) * side ? from : outerEdge;
+    const origin = horizontalLabelOrigin(tip, zero, side, Math.max(0, minExtent - 4), 0);
+    return side > 0 || origin.side > 0 ? origin.left - 4 : origin.left + 4;
 }
 
 export function horizontalBarPath(y: number, height: number, valueX: number, zeroX: number, radius: number): string {
@@ -1074,23 +1141,30 @@ function drawHorizontalCell(plot: SVGGElement, labelLayer: SVGGElement, placed: 
             extra
         };
     };
-    const positive = (cell.budget != null ? cell.budget : cell.actual || 0) >= 0;
-    const side = positive ? 1 : -1;
+    const dataPositive = (cell.budget != null ? cell.budget : cell.actual || 0) >= 0;
+    const shown = labelValues(cell, partial);
+    const ax = shown.actual != null ? x.map(shown.actual) : zero;
+    const bx = shown.budget != null ? x.map(shown.budget) : zero;
+    // Direction from screen positions so short/zero bars still label to the right of the tip.
+    const tipSign = Math.max(Math.abs(ax - zero), Math.abs(bx - zero)) > 0.5
+        ? ((Math.abs(ax - zero) >= Math.abs(bx - zero) ? ax : bx) >= zero ? 1 : -1)
+        : (dataPositive ? 1 : -1);
+    const side = tipSign;
+    const positive = side > 0;
     const further = (left: number, right: number) => positive ? Math.max(left, right) : Math.min(left, right);
     const target = targetStyleOf(style);
     const targetReach = target.shape === "dot" ? target.dotSize / 2 + target.dotBorderWidth / 2 : target.barThickness / 2;
     const targetEdge = cell.target != null ? x.map(cell.target) + side * targetReach : null;
-    const shown = labelValues(cell, partial);
-    const ax = shown.actual != null ? x.map(shown.actual) : zero;
-    const bx = shown.budget != null ? x.map(shown.budget) : zero;
     let outerEdge = [ax, bx, targetEdge].reduce((edge, value) => value == null ? edge : further(edge, value), zero);
 
     const outside = (content: string, options: ValueLabelStyle, from: number, rowY: number): number => {
         const box = boxFor(content, options);
-        const labelX = from + side * (4 + box.extra);
-        const top = placed.place({ x: positive ? labelX - box.extra : labelX - box.width + box.extra, y: rowY - box.height / 2, width: box.width, height: box.height }, 0);
-        draw(content, options, labelX, top + box.height / 2, positive ? "start" : "end", options.color, true);
-        return labelX + side * (box.width - box.extra);
+        const origin = horizontalLabelOrigin(from, zero, side, box.width - box.extra * 2, box.extra);
+        const labelX = origin.anchor;
+        const left = origin.left;
+        const top = placed.place({ x: left - box.extra, y: rowY - box.height / 2, width: box.width, height: box.height }, 0);
+        draw(content, options, labelX, top + box.height / 2, origin.side > 0 ? "start" : "end", options.color, true);
+        return origin.side > 0 ? left + box.width - box.extra : left - box.extra;
     };
     const inside = (content: string, options: ValueLabelStyle, start: number, end: number, rowY: number, thick: number, fill: string, atEnd: boolean): number | null => {
         const box = boxFor(content, options);
@@ -1113,7 +1187,7 @@ function drawHorizontalCell(plot: SVGGElement, labelLayer: SVGGElement, placed: 
             { content: budgetText, options: style.budgetLabel },
             { content: style.budgetLabel.separator == null ? " / " : style.budgetLabel.separator, options: style.budgetLabel },
             { content: actualText, options: style.actualLabel }
-        ], outerEdge, cy, side);
+        ], outerEdge, cy, side, zero);
     } else {
         let actualEdge = ax;
         if (showActual) {
@@ -1220,14 +1294,17 @@ function drawPanel(root: SVGSVGElement, panel: BudgetPanel, index: number, layou
     const position = layout.positions[index];
     const column = index % layout.columns;
     const panelGroup = group(root, position.x, position.y);
-    panelGroup.appendChild(text(fit(panel.label, layout.plotWidth, style.fontSize + 2, "bold", style.fontFamily, style.fontItalic), 0, 0, {
-        size: style.fontSize + 2,
-        weight: "bold",
-        fill: "#222222",
-        baseline: "top"
-    }));
+    const header = layout.panelHeader;
+    if (header && (panel.label || "").trim()) {
+        panelGroup.appendChild(text(fit(panel.label, layout.plotWidth, style.fontSize + 2, "bold", style.fontFamily, style.fontItalic), 0, 0, {
+            size: style.fontSize + 2,
+            weight: "bold",
+            fill: "#222222",
+            baseline: "top"
+        }));
+    }
 
-    const plot = group(panelGroup, 0, HEADER);
+    const plot = group(panelGroup, 0, header);
     const format = panelFormat(panel);
     const showAxisLabels = style.showYAxis && (column === 0 || !style.sharedAxis);
     y.ticks.forEach(tick => {
@@ -1241,14 +1318,17 @@ function drawPanel(root: SVGSVGElement, panel: BudgetPanel, index: number, layou
     const xAxis = xAxisOf(style);
     if (xAxis.showLine) plot.appendChild(svg("line", { x1: 0, x2: layout.plotWidth, y1: zero, y2: zero, stroke: xAxis.lineColor, "pointer-events": "none" }));
 
-    drawPeriodAxis(plot, model, layout, band, style);
+    drawPeriodAxis(plot, model, layout, band, style, panel, input);
 
     const bars = svg("g", {});
     const labels = svg("g", { "pointer-events": "none" });
     plot.appendChild(bars);
     plot.appendChild(labels);
     const placed = new LabelPlacer();
-    panel.cells.forEach(cell => drawCell(bars, labels, placed, panel, cell, layout, band, y, slots.get(cell.seriesKey || cell.kind), input));
+    panel.cells.forEach(cell => {
+        const slot = slots.get(cell.seriesKey || cell.kind);
+        if (slot) drawCell(bars, labels, placed, panel, cell, layout, band, y, slot, input);
+    });
 }
 
 export interface PeriodSpan {
@@ -1269,7 +1349,66 @@ export function periodSpans(periodLevels: string[][], level: number): PeriodSpan
     return spans;
 }
 
-function drawPeriodAxis(plot: SVGGElement, model: BudgetModel, layout: Layout, band: BandScale, style: ChartStyle): void {
+function indexesFrom(first: number, last: number): number[] {
+    return Array.from({ length: last - first + 1 }, (_, index) => first + index);
+}
+
+function cellsForPeriods(panel: BudgetPanel, periodIndexes: number[]): BudgetCell[] {
+    const wanted = new Set(periodIndexes);
+    return panel.cells.filter(cell => wanted.has(cell.periodIndex));
+}
+
+function categoryHit(
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    periodIndexes: number[],
+    panel: BudgetPanel,
+    input: RenderInput,
+    label: string
+): SVGRectElement {
+    const cells = cellsForPeriods(panel, periodIndexes);
+    const hit = svg("rect", {
+        x,
+        y,
+        width: Math.max(1, width),
+        height: Math.max(1, height),
+        fill: "transparent",
+        class: "bva-hit"
+    });
+    if (!cells.length) return hit;
+    hit.setAttribute("tabindex", "0");
+    hit.setAttribute("role", "button");
+    hit.setAttribute("aria-label", `Select category ${label}`);
+    hit.style.cursor = "pointer";
+    hit.addEventListener("click", event => {
+        event.stopPropagation();
+        input.handlers.selectCategory(cells, event.ctrlKey || event.metaKey || event.shiftKey);
+    });
+    hit.addEventListener("keydown", event => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        event.stopPropagation();
+        input.handlers.selectCategory(cells, event.ctrlKey || event.metaKey || event.shiftKey);
+    });
+    hit.addEventListener("contextmenu", event => {
+        event.preventDefault();
+        event.stopPropagation();
+        input.handlers.contextMenu(cells[0] || null, event.clientX, event.clientY);
+    });
+    return hit;
+}
+
+function drawPeriodAxis(
+    plot: SVGGElement,
+    model: BudgetModel,
+    layout: Layout,
+    band: BandScale,
+    style: ChartStyle,
+    panel: BudgetPanel,
+    input: RenderInput
+): void {
     const axis = xAxisOf(style);
     const levels = model.periodLevels.length ? model.periodLevels : model.periods.map(label => [label]);
     const depth = Math.max(1, model.levelCount);
@@ -1296,6 +1435,16 @@ function drawPeriodAxis(plot: SVGGElement, model: BudgetModel, layout: Layout, b
                 });
                 node.setAttribute("transform", `rotate(${-angle} ${cx} ${top + 2})`);
                 plot.appendChild(node);
+                plot.appendChild(categoryHit(
+                    band.x(periodIndex) - (band.step - band.bandwidth) / 2,
+                    top,
+                    band.step,
+                    layout.periodLabelHeight + 4,
+                    indexesFrom(periodIndex, periodIndex),
+                    panel,
+                    input,
+                    value
+                ));
             });
         } else {
             const room = band.step - 4;
@@ -1305,6 +1454,16 @@ function drawPeriodAxis(plot: SVGGElement, model: BudgetModel, layout: Layout, b
             labels.forEach((label, periodIndex) => {
                 if (!label) return;
                 plot.appendChild(text(label, band.x(periodIndex) + band.bandwidth / 2, top, { ...font, anchor: "middle", baseline: "top" }));
+                plot.appendChild(categoryHit(
+                    band.x(periodIndex) - (band.step - band.bandwidth) / 2,
+                    top,
+                    band.step,
+                    layout.periodLabelHeight + 4,
+                    indexesFrom(periodIndex, periodIndex),
+                    panel,
+                    input,
+                    values[periodIndex] || label
+                ));
             });
         }
         bottom = top + layout.periodLabelHeight;
@@ -1321,6 +1480,7 @@ function drawPeriodAxis(plot: SVGGElement, model: BudgetModel, layout: Layout, b
                         anchor: "middle",
                         baseline: "top"
                     }));
+                    plot.appendChild(categoryHit(left, rowY, right - left, rowHeight, indexesFrom(span.first, span.last), panel, input, span.label));
                     if (index > 0 && axis.showSeparators) {
                         plot.appendChild(svg("line", {
                             x1: left,
@@ -1850,15 +2010,22 @@ export function shadeZoneColors(baseColor: string, count: number, reverse = fals
     return reverse ? shades.reverse() : shades;
 }
 
-export function resolveZoneColors(zones: ZoneStyle, count: number): string[] {
+export function resolveZoneColors(zones: ZoneStyle, count: number, barColor?: string): string[] {
     if (zones.colorMode === "custom") {
         return Array.from({ length: count }, (_, index) => zones.colors[index] || zones.baseColor || "#118DFF");
     }
-    return shadeZoneColors(zones.baseColor || "#118DFF", count, !!zones.reverseShades);
+    const base = barColor || zones.baseColor || "#118DFF";
+    return shadeZoneColors(base, count, !!zones.reverseShades);
 }
 
 /** Build stacked bands along the budget axis for the value being drawn (full or highlight). */
-export function resolveZoneBands(cell: Pick<BudgetCell, "zones">, value: number, style: Pick<ChartStyle, "zones">, model?: BudgetModel): ZoneBand[] {
+export function resolveZoneBands(
+    cell: Pick<BudgetCell, "zones">,
+    value: number,
+    style: Pick<ChartStyle, "zones">,
+    model?: BudgetModel,
+    barColor?: string
+): ZoneBand[] {
     const zones = style.zones;
     if (!zones || !zones.show || !value) return [];
     const sign = value >= 0 ? 1 : -1;
@@ -1896,13 +2063,13 @@ export function resolveZoneBands(cell: Pick<BudgetCell, "zones">, value: number,
         edges = Array.from({ length: count }, (_, index) => absBudget * (index + 1) / count);
     }
 
-    const colors = resolveZoneColors(zones, edges.length);
+    const colors = resolveZoneColors(zones, edges.length, barColor);
     let from = 0;
     return edges.map((to, index) => {
         const band: ZoneBand = {
             from: sign * from,
             to: sign * to,
-            color: colors[index] || "#118DFF"
+            color: colors[index] || barColor || "#118DFF"
         };
         from = to;
         return band;
@@ -1928,7 +2095,7 @@ function paintBudgetBar(
 ): void {
     if (cell.budget == null) return;
     const draw = (host: SVGGElement, value: number) => {
-        const bands = resolveZoneBands(cell, value, style, model);
+        const bands = resolveZoneBands(cell, value, style, model, fallbackColor);
         if (!bands.length) {
             const shape = geom.horizontal
                 ? horizontalBar(geom.cx, geom.thickness, geom.map(value), geom.zero, style.budgetRadius, fallbackColor)
@@ -2006,7 +2173,7 @@ function emptyState(model: BudgetModel): HTMLElement {
         body.textContent = model.emptyBody || "";
     } else if (!model.hasPeriodRole || !model.hasValueRole) {
         title.textContent = "Add fields to get started";
-        body.textContent = "Put a period column in Period and at least one measure in Budget or Actual YTD. Optional Zones measures split the budget bar; colors are under Budget zones.";
+        body.textContent = "Put a field in Category and at least one measure in Budget or Actual YTD. Optional Zones measures split the budget bar; colors are under Budget zones.";
     } else {
         title.textContent = "No data";
         body.textContent = "There are no rows with a period for the current filters.";

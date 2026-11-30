@@ -31,7 +31,7 @@
   }
   function comparisonPairCount(model) {
     const series = model.series || [];
-    const paired = model.kinds.some((kind) => series.filter((item) => item.kind === kind).length > 1);
+    const paired = model.kinds.some((kind) => new Set(series.filter((item) => item.kind === kind).map((item) => item.order)).size > 1);
     if (!paired) return Math.min(1, series.length);
     return Math.max(...series.map((item) => item.order)) + 1;
   }
@@ -136,6 +136,7 @@
   var POINTER_SIZE = 5;
   var AXIS_COLOR = "#605E5C";
   var NEUTRAL = "#7F7F7F";
+  var PALETTE = ["#118DFF", "#12239E", "#E66C37", "#6B007B", "#E044A7", "#744EC2", "#D9B300", "#D64550", "#197278", "#1AAB40"];
   function columnCount(style, panelCount, width) {
     const groups = Math.max(1, panelCount);
     if (style.arrangement === "stack") return 1;
@@ -525,7 +526,7 @@
     const own = (custom, fallback) => custom && custom.trim() ? custom : fallback;
     const hidden = legend.hidden || {};
     const comparisonCount = comparisonPairCount(model);
-    const items = comparisonCount > 1 && style.colorBy !== "group" ? Array.from({ length: comparisonCount }, (_, index) => {
+    const items = model.legendValues && model.legendValues.length ? model.legendValues.map((value, index) => ({ label: value.name, color: legendValueColor(style, value.name, index), budget: true })) : comparisonCount > 1 && style.colorBy !== "group" ? Array.from({ length: comparisonCount }, (_, index) => {
       var _a;
       return {
         label: own((legend.pairs || [])[index], ((_a = (model.series || []).find((series) => series.order === index)) == null ? void 0 : _a.name) || `Pair ${index + 1}`),
@@ -722,7 +723,7 @@
     });
     const zero = x.map(0);
     if (axis.showLine) plot.appendChild(svg("line", { x1: zero, x2: zero, y1: 0, y2: layout.plotHeight, stroke: axis.lineColor, "pointer-events": "none" }));
-    drawHorizontalCategories(plot, model, layout, columns, band, style);
+    drawHorizontalCategories(plot, model, layout, columns, band, style, panel, input);
     const bars = svg("g", {});
     const labels = svg("g", { "pointer-events": "none" });
     plot.appendChild(bars);
@@ -733,7 +734,7 @@
       if (slot) drawHorizontalCell(bars, labels, placed, panel, cell, layout, columns, band, x, slot, pairRow, kindRow, input);
     });
   }
-  function drawHorizontalCategories(plot, model, layout, columns, band, style) {
+  function drawHorizontalCategories(plot, model, layout, columns, band, style, panel, input) {
     const axis = xAxisOf(style);
     const weight = axis.bold ? "bold" : "normal";
     const font = { size: axis.fontSize, fill: axis.color, family: axis.fontFamily, italic: axis.italic, underline: axis.underline, weight };
@@ -746,11 +747,22 @@
       const every = Math.max(1, Math.ceil((axis.fontSize + 2) / Math.max(1, band.step)));
       periodLevelLabels(model).forEach((value, periodIndex) => {
         if (!value || periodIndex % every) return;
-        plot.appendChild(text(fit(value, columns.period, axis.fontSize, weight, axis.fontFamily, axis.italic), edge, band.x(periodIndex) + band.bandwidth / 2, {
+        const cy = band.x(periodIndex) + band.bandwidth / 2;
+        plot.appendChild(text(fit(value, columns.period, axis.fontSize, weight, axis.fontFamily, axis.italic), edge, cy, {
           ...font,
           anchor: "end",
           baseline: "middle"
         }));
+        plot.appendChild(categoryHit(
+          edge - columns.period,
+          band.x(periodIndex) - (band.step - band.bandwidth) / 2,
+          columns.period + 8,
+          band.step,
+          indexesFrom(periodIndex, periodIndex),
+          panel,
+          input,
+          value
+        ));
       });
       edge -= columns.period + LABEL_GAP;
       for (let level = depth - 2; level >= 0 && axis.showParents; level -= 1) {
@@ -764,6 +776,7 @@
             anchor: "end",
             baseline: "middle"
           }));
+          plot.appendChild(categoryHit(edge - width, top, width + 8, bottom - top, indexesFrom(span.first, span.last), panel, input, span.label));
           if (spanIndex > 0 && axis.showSeparators) {
             plot.appendChild(svg("line", { x1: edge - width, x2: layout.plotWidth, y1: top, y2: top, stroke: "#E1DFDD", "pointer-events": "none" }));
           }
@@ -785,7 +798,7 @@
       plot.appendChild(node);
     }
   }
-  function drawCombinedLabel(parent, placed, parts, edge, rowY, side) {
+  function drawCombinedLabel(parent, placed, parts, edge, rowY, side, zero) {
     const pieces = parts.filter((part) => part.content).map((part) => {
       const weight = weightOf(part.options);
       const content = part.content.replace(/ /g, "\xA0");
@@ -795,7 +808,8 @@
     const extra = Math.max(...pieces.map((piece) => boxExtent(piece.options.box)));
     const total = pieces.reduce((sum, piece) => sum + piece.width, 0);
     const height = Math.max(...pieces.map((piece) => piece.options.fontSize * 1.2)) + extra * 2;
-    const left = side > 0 ? edge + 4 + extra : edge - 4 - extra - total;
+    const placedAt = horizontalLabelOrigin(edge, zero, side, total, extra);
+    const left = placedAt.left;
     const top = placed.place({ x: left - extra, y: rowY - height / 2, width: total + extra * 2, height }, 0);
     const y = top + height / 2;
     let cursor = left;
@@ -815,6 +829,23 @@
       parent.appendChild(node);
       cursor += piece.width;
     });
+  }
+  function horizontalLabelOrigin(tip2, zero, side, labelWidth, extra = 0) {
+    const gap = 4 + extra;
+    const dir = Math.abs(tip2 - zero) > 0.5 ? tip2 >= zero ? 1 : -1 : side >= 0 ? 1 : -1;
+    let anchor = tip2 + dir * gap;
+    let left = dir > 0 ? anchor : anchor - labelWidth;
+    const minLeft = 6;
+    if (left < minLeft) {
+      left = minLeft;
+      anchor = dir > 0 ? left : left + labelWidth;
+    }
+    if (dir < 0 && left + labelWidth > zero - gap && tip2 <= zero + 0.5) {
+      left = Math.max(minLeft, zero + gap);
+      anchor = left;
+      return { left, anchor, side: 1 };
+    }
+    return { left, anchor, side: dir };
   }
   function horizontalBarPath(y, height, valueX, zeroX, radius) {
     const left = Math.min(valueX, zeroX);
@@ -844,21 +875,21 @@
     labelLayer.appendChild(labelGroup);
     const zero = x.map(0);
     const color = budgetColor(cell, panel, style, model);
+    const partial = model.hasHighlights && cell.highlighted;
     if (cell.budget != null) {
-      const shape = horizontalBar(geometry.budgetX, geometry.budgetWidth, x.map(cell.budget), zero, style.budgetRadius, color);
-      applyBudgetStyle(shape, color, style.budgetStyle);
-      cellGroup.appendChild(shape);
+      paintBudgetBar(cellGroup, cell, partial, color, style, model, {
+        horizontal: true,
+        cx: geometry.budgetX,
+        thickness: geometry.budgetWidth,
+        map: (value) => x.map(value),
+        zero
+      });
     }
     const actualColor = isOverrun(cell, style) ? style.overrunColor : style.actualColor;
     const marker = style.actualStyle === "marker";
     if (cell.actual != null) {
-      const ax2 = x.map(cell.actual);
-      if (marker) {
-        const height = Math.max(6, geometry.budgetWidth + 6);
-        cellGroup.appendChild(svg("rect", { x: ax2 - 1.5, y: cy - height / 2, width: 3, height, rx: Math.min(1.5, style.actualRadius), fill: actualColor, "pointer-events": "none" }));
-      } else {
-        cellGroup.appendChild(horizontalBar(geometry.actualX, geometry.actualWidth, ax2, zero, style.actualRadius, actualColor));
-      }
+      const height = Math.max(6, geometry.budgetWidth + 6);
+      drawHighlighted(cellGroup, partial, cell.actual, cell.actualHighlight, (value) => marker ? svg("rect", { x: x.map(value) - 1.5, y: cy - height / 2, width: 3, height, rx: Math.min(1.5, style.actualRadius), fill: actualColor, "pointer-events": "none" }) : horizontalBar(geometry.actualX, geometry.actualWidth, x.map(value), zero, style.actualRadius, actualColor));
     }
     if (cell.target != null) {
       const actualCenter = marker ? geometry.budgetX : geometry.actualX;
@@ -888,21 +919,26 @@
         extra
       };
     };
-    const positive = (cell.budget != null ? cell.budget : cell.actual || 0) >= 0;
-    const side = positive ? 1 : -1;
+    const dataPositive = (cell.budget != null ? cell.budget : cell.actual || 0) >= 0;
+    const shown2 = labelValues(cell, partial);
+    const ax = shown2.actual != null ? x.map(shown2.actual) : zero;
+    const bx = shown2.budget != null ? x.map(shown2.budget) : zero;
+    const tipSign = Math.max(Math.abs(ax - zero), Math.abs(bx - zero)) > 0.5 ? (Math.abs(ax - zero) >= Math.abs(bx - zero) ? ax : bx) >= zero ? 1 : -1 : dataPositive ? 1 : -1;
+    const side = tipSign;
+    const positive = side > 0;
     const further = (left, right) => positive ? Math.max(left, right) : Math.min(left, right);
     const target = targetStyleOf(style);
     const targetReach = target.shape === "dot" ? target.dotSize / 2 + target.dotBorderWidth / 2 : target.barThickness / 2;
     const targetEdge = cell.target != null ? x.map(cell.target) + side * targetReach : null;
-    const ax = cell.actual != null ? x.map(cell.actual) : zero;
-    const bx = cell.budget != null ? x.map(cell.budget) : zero;
     let outerEdge = [ax, bx, targetEdge].reduce((edge2, value) => value == null ? edge2 : further(edge2, value), zero);
     const outside = (content, options, from, rowY) => {
       const box = boxFor(content, options);
-      const labelX = from + side * (4 + box.extra);
-      const top = placed.place({ x: positive ? labelX - box.extra : labelX - box.width + box.extra, y: rowY - box.height / 2, width: box.width, height: box.height }, 0);
-      draw(content, options, labelX, top + box.height / 2, positive ? "start" : "end", options.color, true);
-      return labelX + side * (box.width - box.extra);
+      const origin = horizontalLabelOrigin(from, zero, side, box.width - box.extra * 2, box.extra);
+      const labelX = origin.anchor;
+      const left = origin.left;
+      const top = placed.place({ x: left - box.extra, y: rowY - box.height / 2, width: box.width, height: box.height }, 0);
+      draw(content, options, labelX, top + box.height / 2, origin.side > 0 ? "start" : "end", options.color, true);
+      return origin.side > 0 ? left + box.width - box.extra : left - box.extra;
     };
     const inside = (content, options, start, end, rowY, thick, fill, atEnd) => {
       const box = boxFor(content, options);
@@ -916,14 +952,14 @@
     };
     const showActual = cell.actual != null && showActualLabel(style.actualLabel.mode, cell, model.periods.length);
     const showBudget = cell.budget != null && showBudgetLabel(style.budgetLabel.mode, cell);
-    const actualText = showActual ? actualLabel(cell, style.actualLabel, Infinity, style.formatters) : "";
-    const budgetText = showBudget ? style.formatters.label(cell.budget, cell.budgetFormat) : "";
+    const actualText = showActual ? actualLabel(shown2, style.actualLabel, Infinity, style.formatters) : "";
+    const budgetText = showBudget ? style.formatters.label(shown2.budget, cell.budgetFormat) : "";
     if (showActual && showBudget && style.budgetLabel.combine !== false) {
       drawCombinedLabel(labelGroup, placed, [
         { content: budgetText, options: style.budgetLabel },
         { content: style.budgetLabel.separator == null ? " / " : style.budgetLabel.separator, options: style.budgetLabel },
         { content: actualText, options: style.actualLabel }
-      ], outerEdge, cy, side);
+      ], outerEdge, cy, side, zero);
     } else {
       let actualEdge = ax;
       if (showActual) {
@@ -959,7 +995,7 @@
     }
     let edge = -6;
     if (pairRow && thickness >= axis.pairFontSize * 0.95) {
-      const pairColor = axis.pairColorMode === "fixed" || style.colorBy === "group" ? axis.pairColor : style.comparisonColors[cell.comparisonIndex || 0] || axis.pairColor;
+      const pairColor = pairNameColor(cell, panel, style, model);
       const pairWeight = axis.pairBold ? "bold" : "normal";
       cellGroup.appendChild(text(fit(comparisonLabel(cell, style), columns.pair, axis.pairFontSize, pairWeight, axis.pairFontFamily, axis.pairItalic), edge, cy, {
         size: axis.pairFontSize,
@@ -988,6 +1024,25 @@
       }));
     }
     cellGroup.appendChild(hitArea(0, cy - thickness / 2, layout.plotWidth, thickness, panel, cell, input));
+  }
+  function labelValues(cell, partial) {
+    var _a, _b;
+    if (!partial) return cell;
+    return {
+      ...cell,
+      budget: cell.budget == null ? cell.budget : (_a = cell.budgetHighlight) != null ? _a : 0,
+      actual: cell.actual == null ? cell.actual : (_b = cell.actualHighlight) != null ? _b : 0
+    };
+  }
+  function drawHighlighted(parent, partial, value, highlight, make) {
+    if (!partial) {
+      parent.appendChild(make(value));
+      return;
+    }
+    const faded = make(value);
+    faded.setAttribute("opacity", "0.35");
+    parent.appendChild(faded);
+    if (highlight != null && highlight !== 0) parent.appendChild(make(highlight));
   }
   function isOverrun(cell, style) {
     if (!style.highlightOverrun || cell.budget == null || cell.actual == null) return false;
@@ -1034,13 +1089,16 @@
     const zero = y.map(0);
     const xAxis = xAxisOf(style);
     if (xAxis.showLine) plot.appendChild(svg("line", { x1: 0, x2: layout.plotWidth, y1: zero, y2: zero, stroke: xAxis.lineColor, "pointer-events": "none" }));
-    drawPeriodAxis(plot, model, layout, band, style);
+    drawPeriodAxis(plot, model, layout, band, style, panel, input);
     const bars = svg("g", {});
     const labels = svg("g", { "pointer-events": "none" });
     plot.appendChild(bars);
     plot.appendChild(labels);
     const placed = new LabelPlacer();
-    panel.cells.forEach((cell) => drawCell(bars, labels, placed, panel, cell, layout, band, y, slots.get(cell.seriesKey || cell.kind), input));
+    panel.cells.forEach((cell) => {
+      const slot = slots.get(cell.seriesKey || cell.kind);
+      if (slot) drawCell(bars, labels, placed, panel, cell, layout, band, y, slot, input);
+    });
   }
   function periodSpans(periodLevels, level) {
     const spans = [];
@@ -1053,7 +1111,46 @@
     });
     return spans;
   }
-  function drawPeriodAxis(plot, model, layout, band, style) {
+  function indexesFrom(first, last) {
+    return Array.from({ length: last - first + 1 }, (_, index) => first + index);
+  }
+  function cellsForPeriods(panel, periodIndexes2) {
+    const wanted = new Set(periodIndexes2);
+    return panel.cells.filter((cell) => wanted.has(cell.periodIndex));
+  }
+  function categoryHit(x, y, width, height, periodIndexes2, panel, input, label) {
+    const cells = cellsForPeriods(panel, periodIndexes2);
+    const hit = svg("rect", {
+      x,
+      y,
+      width: Math.max(1, width),
+      height: Math.max(1, height),
+      fill: "transparent",
+      class: "bva-hit"
+    });
+    if (!cells.length) return hit;
+    hit.setAttribute("tabindex", "0");
+    hit.setAttribute("role", "button");
+    hit.setAttribute("aria-label", `Select category ${label}`);
+    hit.style.cursor = "pointer";
+    hit.addEventListener("click", (event) => {
+      event.stopPropagation();
+      input.handlers.selectCategory(cells, event.ctrlKey || event.metaKey || event.shiftKey);
+    });
+    hit.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      event.stopPropagation();
+      input.handlers.selectCategory(cells, event.ctrlKey || event.metaKey || event.shiftKey);
+    });
+    hit.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      input.handlers.contextMenu(cells[0] || null, event.clientX, event.clientY);
+    });
+    return hit;
+  }
+  function drawPeriodAxis(plot, model, layout, band, style, panel, input) {
     const axis = xAxisOf(style);
     const levels = model.periodLevels.length ? model.periodLevels : model.periods.map((label) => [label]);
     const depth = Math.max(1, model.levelCount);
@@ -1079,6 +1176,16 @@
           });
           node.setAttribute("transform", `rotate(${-angle} ${cx} ${top + 2})`);
           plot.appendChild(node);
+          plot.appendChild(categoryHit(
+            band.x(periodIndex) - (band.step - band.bandwidth) / 2,
+            top,
+            band.step,
+            layout.periodLabelHeight + 4,
+            indexesFrom(periodIndex, periodIndex),
+            panel,
+            input,
+            value
+          ));
         });
       } else {
         const room = band.step - 4;
@@ -1086,6 +1193,16 @@
         labels.forEach((label, periodIndex) => {
           if (!label) return;
           plot.appendChild(text(label, band.x(periodIndex) + band.bandwidth / 2, top, { ...font, anchor: "middle", baseline: "top" }));
+          plot.appendChild(categoryHit(
+            band.x(periodIndex) - (band.step - band.bandwidth) / 2,
+            top,
+            band.step,
+            layout.periodLabelHeight + 4,
+            indexesFrom(periodIndex, periodIndex),
+            panel,
+            input,
+            values[periodIndex] || label
+          ));
         });
       }
       bottom = top + layout.periodLabelHeight;
@@ -1101,6 +1218,7 @@
               anchor: "middle",
               baseline: "top"
             }));
+            plot.appendChild(categoryHit(left, rowY, right - left, rowHeight, indexesFrom(span.first, span.last), panel, input, span.label));
             if (index > 0 && axis.showSeparators) {
               plot.appendChild(svg("line", {
                 x1: left,
@@ -1138,44 +1256,45 @@
     const labelGroup = svg("g", { opacity: dimmed ? 0.35 : 1 });
     labelLayer.appendChild(labelGroup);
     const zero = y.map(0);
+    const partial = model.hasHighlights && cell.highlighted;
     if (cell.budget != null) {
       const color = budgetColor(cell, panel, style, model);
-      const shape = bar(geometry.budgetX, budgetWidth, y.map(cell.budget), zero, style.budgetRadius, color);
-      applyBudgetStyle(shape, color, style.budgetStyle);
-      cellGroup.appendChild(shape);
+      paintBudgetBar(cellGroup, cell, partial, color, style, model, {
+        horizontal: false,
+        cx: geometry.budgetX,
+        thickness: budgetWidth,
+        map: (value) => y.map(value),
+        zero
+      });
     }
     const actualColor = isOverrun(cell, style) ? style.overrunColor : style.actualColor;
     const marker = style.actualStyle === "marker";
     if (cell.actual != null) {
-      const ay = y.map(cell.actual);
-      if (marker) {
-        const width = Math.max(6, budgetWidth + 6);
-        cellGroup.appendChild(svg("rect", {
-          x: cx - width / 2,
-          y: ay - 1.5,
-          width,
-          height: 3,
-          rx: Math.min(1.5, style.actualRadius),
-          fill: actualColor,
-          "pointer-events": "none"
-        }));
-      } else {
-        cellGroup.appendChild(bar(geometry.actualX, geometry.actualWidth, ay, zero, style.actualRadius, actualColor));
-      }
+      const width = Math.max(6, budgetWidth + 6);
+      drawHighlighted(cellGroup, partial, cell.actual, cell.actualHighlight, (value) => marker ? svg("rect", {
+        x: cx - width / 2,
+        y: y.map(value) - 1.5,
+        width,
+        height: 3,
+        rx: Math.min(1.5, style.actualRadius),
+        fill: actualColor,
+        "pointer-events": "none"
+      }) : bar(geometry.actualX, geometry.actualWidth, y.map(value), zero, style.actualRadius, actualColor));
     }
     const actualWidth = marker ? Math.max(6, budgetWidth + 6) : geometry.actualWidth;
     const actualX = marker ? geometry.budgetX : geometry.actualX;
     const groupLeft = Math.min(geometry.budgetX - budgetWidth / 2, actualX - actualWidth / 2);
     const groupRight = Math.max(geometry.budgetX + budgetWidth / 2, actualX + actualWidth / 2);
     if (cell.target != null) cellGroup.appendChild(targetShape(targetStyleOf(style), actualX, actualWidth, y.map(cell.target), false));
+    const shown2 = labelValues(cell, partial);
     let actualLabelTop = null;
-    if (cell.actual != null && showActualLabel(style.actualLabel.mode, cell, model.periods.length)) {
+    if (shown2.actual != null && showActualLabel(style.actualLabel.mode, cell, model.periods.length)) {
       const options = style.actualLabel;
-      const content = actualLabel(cell, options, slotWidth + 8, style.formatters);
+      const content = actualLabel(shown2, options, slotWidth + 8, style.formatters);
       actualLabelTop = placeLabel(labelGroup, content, options, {
         x: actualX,
         width: actualWidth,
-        valueY: y.map(cell.actual),
+        valueY: y.map(shown2.actual),
         zeroY: zero,
         color: actualColor,
         canInside: !marker,
@@ -1187,14 +1306,14 @@
         placed
       });
     }
-    if (cell.budget != null && showBudgetLabel(style.budgetLabel.mode, cell)) {
-      const overlay = !geometry.beside && cell.budget >= 0 && cell.actual != null && cell.actual > 0;
-      let ceiling = overlay ? y.map(cell.actual) : null;
+    if (shown2.budget != null && showBudgetLabel(style.budgetLabel.mode, cell)) {
+      const overlay = !geometry.beside && shown2.budget >= 0 && shown2.actual != null && shown2.actual > 0;
+      let ceiling = overlay ? y.map(shown2.actual) : null;
       if (overlay && actualLabelTop != null) ceiling = Math.min(ceiling, actualLabelTop + 4);
-      placeLabel(labelGroup, style.formatters.label(cell.budget, cell.budgetFormat), style.budgetLabel, {
+      placeLabel(labelGroup, style.formatters.label(shown2.budget, cell.budgetFormat), style.budgetLabel, {
         x: geometry.budgetX,
         width: budgetWidth,
-        valueY: y.map(cell.budget),
+        valueY: y.map(shown2.budget),
         zeroY: zero,
         color: budgetColor(cell, panel, style, model),
         canInside: style.budgetStyle === "solid",
@@ -1212,7 +1331,7 @@
       const name = cell.kind === "revenue" ? style.revenueName : style.costName;
       if (layout.comparisonRow) {
         const comparison = comparisonLabel(cell, style);
-        const pairColor = axis.pairColorMode === "fixed" || style.colorBy === "group" ? axis.pairColor : style.comparisonColors[cell.comparisonIndex || 0] || axis.pairColor;
+        const pairColor = pairNameColor(cell, panel, style, model);
         const pairFont = {
           size: axis.pairFontSize,
           family: axis.pairFontFamily,
@@ -1513,7 +1632,23 @@
     if (kind === "cost") return style.costColor;
     return style.netColor;
   }
+  function pairNameColor(cell, panel, style, model) {
+    const axis = xAxisOf(style);
+    if (axis.pairColorMode === "fixed") return axis.pairColor;
+    if (cell.legend != null) return budgetColor(cell, panel, style, model);
+    if (style.colorBy === "group") return axis.pairColor;
+    return style.comparisonColors[cell.comparisonIndex || 0] || axis.pairColor;
+  }
+  function legendValueColor(style, name, index) {
+    return style.legendColor ? style.legendColor(name, index) : PALETTE[index % PALETTE.length];
+  }
   function budgetColor(cell, panel, style, model) {
+    if (cell.legend != null) {
+      const base2 = legendValueColor(style, cell.legend, cell.legendIndex || 0);
+      const pairs2 = model ? comparisonPairCount(model) : 1;
+      const index = cell.comparisonIndex || 0;
+      return pairs2 > 1 && index < pairs2 - 1 ? mix(base2, "#FFFFFF", 0.5 * (pairs2 - 1 - index) / (pairs2 - 1)) : base2;
+    }
     if (model && comparisonPairCount(model) > 1 && style.colorBy !== "group") {
       return style.comparisonColors[cell.comparisonIndex || 0] || style.comparisonColors[0] || style.netColor;
     }
@@ -1529,6 +1664,98 @@
       node.setAttribute("stroke", color);
       node.setAttribute("stroke-width", "1.5");
     }
+  }
+  function zoneCount(zones, model) {
+    if (zones.mode === "fields") {
+      const fromData = (model == null ? void 0 : model.zoneFieldCount) || 0;
+      return Math.max(1, Math.min(5, fromData || zones.count));
+    }
+    return Math.max(1, Math.min(5, zones.count));
+  }
+  function shadeZoneColors(baseColor, count, reverse = false) {
+    const n = Math.max(1, Math.min(5, count));
+    if (n === 1) return [baseColor];
+    const shades = Array.from({ length: n }, (_, index) => {
+      const amount = 0.55 * (1 - index / (n - 1));
+      return mix(baseColor, "#FFFFFF", amount);
+    });
+    return reverse ? shades.reverse() : shades;
+  }
+  function resolveZoneColors(zones, count, barColor) {
+    if (zones.colorMode === "custom") {
+      return Array.from({ length: count }, (_, index) => zones.colors[index] || zones.baseColor || "#118DFF");
+    }
+    const base = barColor || zones.baseColor || "#118DFF";
+    return shadeZoneColors(base, count, !!zones.reverseShades);
+  }
+  function resolveZoneBands(cell, value, style, model, barColor) {
+    const zones = style.zones;
+    if (!zones || !zones.show || !value) return [];
+    const sign = value >= 0 ? 1 : -1;
+    const absBudget = Math.abs(value);
+    let edges = [];
+    const mode = zones.mode === "fields" && !(cell.zones && cell.zones.some((zone) => zone != null)) ? "equal" : zones.mode;
+    if (mode === "fields") {
+      const thresholds = (cell.zones || []).filter((zone) => zone != null && isFinite(zone)).map((zone) => Math.min(absBudget, Math.abs(zone))).filter((zone) => zone > 1e-9).sort((left, right) => left - right);
+      const unique = [];
+      thresholds.forEach((threshold) => {
+        if (!unique.length || threshold - unique[unique.length - 1] > 1e-9) unique.push(threshold);
+      });
+      if (!unique.length || unique[unique.length - 1] < absBudget - 1e-9) unique.push(absBudget);
+      else unique[unique.length - 1] = absBudget;
+      edges = unique;
+    } else if (mode === "percent") {
+      const count = zoneCount(zones, model);
+      const shares = zones.percents.slice(0, count).map((share) => Math.max(0, share));
+      const total = shares.reduce((sum, share) => sum + share, 0) || 1;
+      let cursor = 0;
+      edges = shares.map((share) => {
+        cursor += absBudget * (share / total);
+        return Math.min(absBudget, cursor);
+      });
+      if (edges.length) edges[edges.length - 1] = absBudget;
+    } else {
+      const count = zoneCount(zones, model);
+      edges = Array.from({ length: count }, (_, index) => absBudget * (index + 1) / count);
+    }
+    const colors = resolveZoneColors(zones, edges.length, barColor);
+    let from = 0;
+    return edges.map((to, index) => {
+      const band = {
+        from: sign * from,
+        to: sign * to,
+        color: colors[index] || barColor || "#118DFF"
+      };
+      from = to;
+      return band;
+    }).filter((band) => Math.abs(band.to - band.from) > 1e-9);
+  }
+  function paintBudgetBar(parent, cell, partial, fallbackColor, style, model, geom) {
+    if (cell.budget == null) return;
+    const draw = (host, value) => {
+      const bands = resolveZoneBands(cell, value, style, model, fallbackColor);
+      if (!bands.length) {
+        const shape = geom.horizontal ? horizontalBar(geom.cx, geom.thickness, geom.map(value), geom.zero, style.budgetRadius, fallbackColor) : bar(geom.cx, geom.thickness, geom.map(value), geom.zero, style.budgetRadius, fallbackColor);
+        applyBudgetStyle(shape, fallbackColor, style.budgetStyle);
+        host.appendChild(shape);
+        return;
+      }
+      bands.forEach((band, index) => {
+        const outer = index === bands.length - 1;
+        const radius = outer ? style.budgetRadius : 0;
+        const shape = geom.horizontal ? horizontalBar(geom.cx, geom.thickness, geom.map(band.to), geom.map(band.from), radius, band.color) : bar(geom.cx, geom.thickness, geom.map(band.to), geom.map(band.from), radius, band.color);
+        applyBudgetStyle(shape, band.color, style.budgetStyle);
+        host.appendChild(shape);
+      });
+    };
+    if (!partial) {
+      draw(parent, cell.budget);
+      return;
+    }
+    const faded = svg("g", { opacity: "0.35" });
+    parent.appendChild(faded);
+    draw(faded, cell.budget);
+    if (cell.budgetHighlight != null && cell.budgetHighlight !== 0) draw(parent, cell.budgetHighlight);
   }
   function barPath(x, width, valueY, zeroY, radius) {
     const top = Math.min(valueY, zeroY);
@@ -1574,7 +1801,7 @@
       body.textContent = model.emptyBody || "";
     } else if (!model.hasPeriodRole || !model.hasValueRole) {
       title.textContent = "Add fields to get started";
-      body.textContent = "Put a period column in Period and at least one measure in Annual budget or Actual YTD. Group adds one panel per value, and Component splits revenue from costs.";
+      body.textContent = "Put a field in Category and at least one measure in Budget or Actual YTD. Optional Zones measures split the budget bar; colors are under Budget zones.";
     } else {
       title.textContent = "No data";
       body.textContent = "There are no rows with a period for the current filters.";
@@ -1661,7 +1888,7 @@
   // qlik/src/cube.ts
   var KIND_ORDER = ["revenue", "cost", "net", "total"];
   var COST_TERMS = ["kosten", "kost", "lasten", "uitgaven", "uitgaaf", "cost", "expense"];
-  var START_HELP = "Add dimensions in this order: one or more period levels (year, quarter, month), then a group, then a component such as Opbrengsten or Kosten. Add measures in this order: budget, actual, and target when Target is on. Repeat that set for every comparison pair. Measures after the pairs are shown in the tooltip. Set Data mapping so the counts match the fields you added.";
+  var START_HELP = "Add dimensions in this order: category levels, then a small-multiple group, then a component such as Opbrengsten or Kosten, then a legend field if you turn that on. Add measures in this order: budget, actual, and target when Target is on. Repeat that set for every comparison pair. Zone measures come next when Zone measures is greater than zero. Measures after that are shown in the tooltip.";
   var EMPTY_HELP = "There are no rows with a period for the current selections.";
   function cubeFromLayout(layout) {
     const cube = layout && layout.qHyperCube || {};
@@ -1689,8 +1916,10 @@
       periodDimensions: clampInt(props.periodDimensions, 1, 1, 6),
       hasGroup: props.hasGroup !== false,
       hasComponent: props.hasComponent !== false,
+      hasLegend: props.hasLegend === true,
       pairCount: clampInt(props.pairCount, 1, 1, 10),
       hasTarget: props.hasTarget === true,
+      zoneMeasureCount: clampInt(props.zoneMeasureCount, 0, 0, 5),
       totalGroupName: text2(props.totalGroupName, "Totaal"),
       combineGroups: props.panelMode === "combine",
       groupSort: choice(props.groupSort, ["alpha", "data", "budget", "actual"], "alpha"),
@@ -1708,9 +1937,12 @@
     let cursor = periodCount;
     const groupIndex = options.hasGroup && cursor < dimensions.length ? cursor++ : -1;
     const componentIndex = options.hasComponent && cursor < dimensions.length ? cursor++ : -1;
+    const legendIndex = options.hasLegend && cursor < dimensions.length ? cursor++ : -1;
     const stride = options.hasTarget ? 3 : 2;
     const pairCount = Math.max(1, options.pairCount);
-    const usedMeasures = pairCount * stride;
+    const zoneStart = pairCount * stride;
+    const zoneCount2 = Math.min(options.zoneMeasureCount, Math.max(0, measures.length - zoneStart));
+    const usedMeasures = zoneStart + zoneCount2;
     model.hasPeriodRole = periodCount > 0 && dimensions.length > 0;
     model.hasValueRole = measures.length > 0;
     model.levelCount = Math.max(1, periodCount);
@@ -1719,12 +1951,15 @@
       period: dimensions.slice(0, periodCount).map((column) => column.title).filter(Boolean).join(" / ") || model.names.period,
       group: groupIndex >= 0 ? dimensions[groupIndex].title : model.names.group,
       component: componentIndex >= 0 ? dimensions[componentIndex].title : model.names.component,
+      legend: legendIndex >= 0 ? dimensions[legendIndex].title : "Legend",
       budget: measureTitle(measures, 0, model.names.budget),
       actual: measureTitle(measures, 1, model.names.actual),
       target: options.hasTarget ? measureTitle(measures, 2, model.names.target || "Target") : model.names.target,
       revenue: model.names.revenue,
       cost: model.names.cost
     };
+    model.zoneFieldCount = zoneCount2;
+    model.zoneFieldNames = measures.slice(zoneStart, usedMeasures).map((column, index) => column.title || `Zone ${index + 1}`);
     model.emptyTitle = !model.hasPeriodRole || !model.hasValueRole ? "Add fields to get started" : "No data";
     model.emptyBody = !model.hasPeriodRole || !model.hasValueRole ? START_HELP : EMPTY_HELP;
     if (!model.hasPeriodRole || !model.hasValueRole) return model;
@@ -1733,7 +1968,8 @@
     const cells = /* @__PURE__ */ new Map();
     let numericPeriods = true;
     let percentHint = false;
-    const selectionDims = periodIndexes(periodCount).concat(!options.combineGroups && groupIndex >= 0 ? [groupIndex] : []).concat(mode !== "net" && componentIndex >= 0 ? [componentIndex] : []);
+    const legendValues = /* @__PURE__ */ new Map();
+    const selectionDims = periodIndexes(periodCount).concat(!options.combineGroups && groupIndex >= 0 ? [groupIndex] : []).concat(mode !== "net" && componentIndex >= 0 ? [componentIndex] : []).concat(legendIndex >= 0 ? [legendIndex] : []);
     data.rows.forEach((row) => {
       const periodCells = periodIndexes(periodCount).map((index) => row.dims[index] || blankCell());
       if (periodCells.every((cell) => !cell.text && cell.num == null)) return;
@@ -1753,6 +1989,18 @@
       }
       const period = periods.get(periodKey);
       const group2 = options.combineGroups || groupIndex < 0 ? options.totalGroupName : row.dims[groupIndex] && row.dims[groupIndex].text || options.totalGroupName;
+      let legend;
+      let legendValueIndex;
+      if (legendIndex >= 0) {
+        legend = row.dims[legendIndex] && row.dims[legendIndex].text || "(Blank)";
+        let entry = legendValues.get(legend);
+        if (!entry) {
+          entry = { name: legend, index: legendValues.size };
+          legendValues.set(legend, entry);
+        }
+        legendValueIndex = entry.index;
+      }
+      const zones = zoneCount2 ? Array.from({ length: zoneCount2 }, (_, index) => scale(readNumber(row.measures[zoneStart + index]), sign)) : void 0;
       for (let pair = 0; pair < pairCount; pair += 1) {
         const budgetIndex = pair * stride;
         const actualIndex = budgetIndex + 1;
@@ -1760,8 +2008,7 @@
         const budgetColumn = measures[budgetIndex] || null;
         const actualColumn = measures[actualIndex] || null;
         const namedKind = measurePairKind(budgetColumn, actualColumn, options.revenueValues);
-        const fallbackKind = pairCount === 2 ? pair === 0 ? "revenue" : "cost" : null;
-        if (component && (namedKind || fallbackKind) && component !== (namedKind || fallbackKind)) continue;
+        if (component && namedKind && component !== namedKind) continue;
         const budget = scale(readNumber(row.measures[budgetIndex]), sign);
         const actual = scale(readNumber(row.measures[actualIndex]), sign);
         const target = targetIndex >= 0 ? scale(readNumber(row.measures[targetIndex]), sign) : null;
@@ -1771,9 +2018,10 @@
         const targetFormat = targetIndex >= 0 && measures[targetIndex] ? measures[targetIndex].format : null;
         if (target != null) model.hasTarget = true;
         if (isPercentFormat(budgetFormat) || isPercentFormat(actualFormat)) percentHint = true;
-        const seriesKey = `${kind}:${pair}`;
+        const seriesKey = legend == null ? `${kind}:${pair}` : `${kind}:${pair}:${legend}`;
         const customName = (options.pairNames[pair] || "").trim();
         const fieldName = budgetColumn && budgetColumn.title || actualColumn && actualColumn.title || `Pair ${pair + 1}`;
+        const pairName = customName || fieldName;
         const key = `${group2}${periodKey}${seriesKey}`;
         const highlighted = selectionDims.every((index) => isSelected(row.dims[index]));
         const existing = cells.get(key);
@@ -1785,6 +2033,7 @@
           existing.actualFormat = existing.actualFormat || actualFormat;
           existing.targetFormat = existing.targetFormat || targetFormat;
           existing.highlighted = existing.highlighted || highlighted;
+          existing.zones = mergeZones(existing.zones, zones);
           if (!existing.budgetDisplay) existing.budgetDisplay = displayOf(row.measures[budgetIndex]);
           if (!existing.actualDisplay) existing.actualDisplay = displayOf(row.measures[actualIndex]);
           if (!existing.targetDisplay && targetIndex >= 0) existing.targetDisplay = displayOf(row.measures[targetIndex]);
@@ -1803,11 +2052,19 @@
           order: cells.size,
           kind,
           seriesKey,
-          seriesName: customName || fieldName,
+          seriesName: legend == null ? pairName : legend,
+          fieldName,
+          pairName,
           comparisonIndex: pair,
+          legend,
+          legendIndex: legendValueIndex,
           budget,
           actual,
           target,
+          budgetName: budgetColumn && budgetColumn.title || void 0,
+          actualName: actualColumn && actualColumn.title || void 0,
+          targetName: targetIndex >= 0 && measures[targetIndex] ? measures[targetIndex].title : void 0,
+          zones: zones ? zones.slice() : void 0,
           budgetFormat,
           actualFormat,
           targetFormat,
@@ -1841,7 +2098,10 @@
           key: seriesKey,
           kind: draft.kind,
           name: draft.seriesName || `Series ${(draft.comparisonIndex || 0) + 1}`,
-          fieldName: draft.seriesName,
+          fieldName: draft.fieldName,
+          pairName: draft.pairName,
+          legend: draft.legend,
+          legendIndex: draft.legendIndex,
           order: draft.comparisonIndex || 0
         });
       }
@@ -1866,9 +2126,25 @@
     });
     model.hasHighlights = Array.from(cells.values()).some((cell) => cell.highlighted) && Array.from(cells.values()).some((cell) => !cell.highlighted);
     model.kinds = KIND_ORDER.filter((kind) => kinds.has(kind));
-    model.series = Array.from(series.values()).sort((left, right) => KIND_ORDER.indexOf(left.kind) - KIND_ORDER.indexOf(right.kind) || left.order - right.order);
+    model.series = Array.from(series.values()).sort((left, right) => KIND_ORDER.indexOf(left.kind) - KIND_ORDER.indexOf(right.kind) || left.order - right.order || (left.legendIndex || 0) - (right.legendIndex || 0));
+    if (legendIndex >= 0) {
+      model.legendValues = Array.from(legendValues.values()).map((value) => ({
+        name: value.name,
+        color: null,
+        selectionId: null
+      }));
+      if (comparisonPairCount(model) > 1) {
+        model.series.forEach((item) => {
+          item.name = `${item.pairName} \xB7 ${item.legend}`;
+        });
+        const names = new Map(model.series.map((item) => [item.key, item.name]));
+        panels.forEach((entry) => entry.panel.cells.forEach((cell) => {
+          cell.seriesName = names.get(cell.seriesKey || "") || cell.seriesName;
+        }));
+      }
+    }
     model.panels = sortPanels(Array.from(panels.values()), options.groupSort);
-    model.panels.forEach((panel) => panel.cells.sort((left, right) => left.periodIndex - right.periodIndex || KIND_ORDER.indexOf(left.kind) - KIND_ORDER.indexOf(right.kind) || (left.comparisonIndex || 0) - (right.comparisonIndex || 0)));
+    model.panels.forEach((panel) => panel.cells.sort((left, right) => left.periodIndex - right.periodIndex || KIND_ORDER.indexOf(left.kind) - KIND_ORDER.indexOf(right.kind) || (left.comparisonIndex || 0) - (right.comparisonIndex || 0) || (left.legendIndex || 0) - (right.legendIndex || 0)));
     return model;
   }
   function fetchedRowCount(layout) {
@@ -1879,7 +2155,15 @@
     const cell = { ...draft };
     delete cell.periodKey;
     delete cell.order;
+    delete cell.fieldName;
+    delete cell.pairName;
     return cell;
+  }
+  function mergeZones(left, right) {
+    if (!right || !right.length) return left;
+    if (!left || !left.length) return right.slice();
+    const length = Math.max(left.length, right.length);
+    return Array.from({ length }, (_, index) => addNullable(left[index] == null ? null : left[index], right[index] == null ? null : right[index]));
   }
   function sortPeriods(entries, numeric, mode) {
     const ascending = (left, right) => {
@@ -2038,7 +2322,22 @@
   function section(label, items) {
     return { type: "items", label, items };
   }
+  var zonesOn = (data) => data.props && data.props.zonesShow === true;
   var horizontal = (data) => data.props && data.props.orientation === "horizontal";
+  var ZONE_COLORS = ["#F4B183", "#FFE699", "#A9D08E", "#9DC3E6", "#C5A0D5"];
+  function zoneFields() {
+    const items = {};
+    const percents = [34, 33, 33, 0, 0];
+    for (let index = 1; index <= 5; index += 1) {
+      items[`color${index}`] = colorItem(`zone${index}Color`, `Zone ${index}`, ZONE_COLORS[index - 1], (data) => zonesOn(data) && data.props.zonesColorMode === "custom" && activeZones(data) >= index);
+      items[`percent${index}`] = slider(`zone${index}Percent`, `Zone ${index} (%)`, 0, 100, percents[index - 1], (data) => zonesOn(data) && data.props.zonesMode === "percent" && activeZones(data) >= index);
+    }
+    return items;
+  }
+  function activeZones(data) {
+    const count = Number(data.props && (data.props.zonesMode === "fields" ? data.props.zoneMeasureCount : data.props.zonesCount));
+    return Math.max(1, Math.min(5, isFinite(count) && count > 0 ? count : 3));
+  }
   var vertical = (data) => !data.props || data.props.orientation !== "horizontal";
   var actualBar = (data) => !data.props || data.props.actualStyle !== "marker";
   var beside = (data) => actualBar(data) && data.props && data.props.actualBarPosition === "beside";
@@ -2096,8 +2395,8 @@
       type: "items",
       component: "accordion",
       items: {
-        dimensions: { uses: "dimensions", min: 1, max: 8 },
-        measures: { uses: "measures", min: 1, max: 40 },
+        dimensions: { uses: "dimensions", min: 1, max: 9 },
+        measures: { uses: "measures", min: 1, max: 50 },
         sorting: { uses: "sorting" },
         addons: {
           uses: "addons",
@@ -2108,19 +2407,21 @@
         dataMap: section("Data mapping", {
           about: {
             component: "text",
-            label: "Dimensions, in order: period levels, then group, then component. Measures, in order: budget, actual, and target if enabled, repeated for each pair. Extra measures become tooltip fields."
+            label: "Dimensions, in order: category levels, then the small multiple, then the component, then the legend field if enabled. Measures, in order: budget, actual, and target if enabled, repeated for each pair, then the zone measures, then tooltip fields."
           },
-          periodDimensions: integer("periodDimensions", "Period dimensions", 1, 6, 1),
-          hasGroup: toggle("hasGroup", "Next dimension is the group", true),
+          periodDimensions: integer("periodDimensions", "Category dimensions", 1, 6, 1),
+          hasGroup: toggle("hasGroup", "Next dimension is the small multiple", true),
           hasComponent: toggle("hasComponent", "Next dimension is the component", true),
+          hasLegend: toggle("hasLegend", "Next dimension is the legend", false),
           pairCount: integer("pairCount", "Comparison pairs", 1, 10, 1),
           hasTarget: toggle("hasTarget", "Each pair has a target measure", false),
-          panelMode: dropdown("panelMode", "Groups", [["split", "One panel per group"], ["combine", "Combine into one panel"]], "split"),
+          zoneMeasureCount: integer("zoneMeasureCount", "Zone measures", 0, 5, 0),
+          panelMode: dropdown("panelMode", "Small multiples", [["split", "One panel per small multiple"], ["combine", "Combine into one panel"]], "split"),
           groupSort: dropdown("groupSort", "Sort panels", [["alpha", "Alphabetical"], ["data", "Load order"], ["budget", "Largest budget first"], ["actual", "Largest actual first"]], "alpha"),
           periodSort: dropdown("periodSort", "Sort periods", [["auto", "Auto"], ["asc", "Ascending"], ["desc", "Descending"], ["data", "Load order"]], "auto"),
           componentMode: dropdown("componentMode", "Components", [["split", "Revenue and costs side by side"], ["revenue", "Revenue only"], ["cost", "Costs only"], ["net", "Net result (revenue minus costs)"]], "split"),
           revenueValues: textItem("revenueValues", "Revenue values (comma separated)", "opbrengst, baten, inkomst, omzet, revenue, income"),
-          totalGroupName: textItem("totalGroupName", "Panel title without a group", "Totaal"),
+          totalGroupName: textItem("totalGroupName", "Panel title without small multiples", "Totaal"),
           revenueName: textItem("revenueName", "Revenue name", ""),
           costName: textItem("costName", "Cost name", ""),
           ...pairFields("name")
@@ -2147,6 +2448,14 @@
           actualRadius: slider("actualRadius", "Actual corner radius", 0, 20, 0),
           periodGap: slider("periodGap", "Gap between periods (%)", 0, 80, 40),
           kindGap: slider("kindGap", "Revenue\u2013cost gap (%)", 0, 60, 0, split)
+        }),
+        zones: section("Budget zones", {
+          zonesShow: toggle("zonesShow", "Split budget into zones", false),
+          zonesMode: dropdown("zonesMode", "Zone sizes", [["equal", "Equal split of budget"], ["fields", "From zone measures"], ["percent", "Fixed % of budget"]], "equal", zonesOn),
+          zonesCount: integer("zonesCount", "Number of zones", 1, 5, 3, (data) => zonesOn(data) && (!data.props || data.props.zonesMode !== "fields")),
+          zonesColorMode: dropdown("zonesColorMode", "Zone colors", [["auto", "Auto shades from each bar color"], ["custom", "Custom color per zone"]], "auto", zonesOn),
+          zonesReverse: toggle("zonesReverse", "Reverse shade steps (dark near zero)", false, (data) => zonesOn(data) && (!data.props || data.props.zonesColorMode !== "custom")),
+          ...zoneFields()
         }),
         axis: section("Category axis", {
           xShow: toggle("xShow", "Period labels", true),
@@ -2260,7 +2569,18 @@
     hasGroup: true,
     hasComponent: true,
     pairCount: 1,
-    hasTarget: false,
+    hasLegend: false,
+    zoneMeasureCount: 0,
+    zonesShow: false,
+    zonesMode: "equal",
+    zonesCount: 3,
+    zonesColorMode: "auto",
+    zonesReverse: false,
+    zone1Percent: 34,
+    zone2Percent: 33,
+    zone3Percent: 33,
+    zone4Percent: 0,
+    zone5Percent: 0,
     panelMode: "split",
     groupSort: "alpha",
     periodSort: "auto",
@@ -2401,6 +2721,7 @@
   // qlik/src/style.ts
   var PAIR_COLORS2 = ["#A5A5A5", "#118DFF", "#E66C37", "#6B007B", "#E044A7", "#744EC2", "#D9B300", "#197278", "#8A3FFC", "#005D5D"];
   var GROUP_PALETTE = ["#118DFF", "#12239E", "#E66C37", "#6B007B", "#E044A7", "#744EC2", "#D9B300", "#197278"];
+  var ZONE_COLORS2 = ["#F4B183", "#FFE699", "#A9D08E", "#9DC3E6", "#C5A0D5"];
   function styleFromProps(props, model, locale) {
     const revenueName = text3(props.revenueName, model.names.revenue || "Opbrengsten");
     const costName = text3(props.costName, model.names.cost || "Kosten");
@@ -2437,6 +2758,7 @@
       highlightOverrun: props.highlightOverrun === true,
       overrunColor: colorOf(props.overrunColor, "#C4314B"),
       groupColor,
+      legendColor: (name, index) => explicitColor(props[`legendValue${index + 1}Color`]) || groupColor(`legend:${name}`),
       legendPosition: choice2(props.legendPosition, ["top", "bottom", "left", "right", "none"], "top"),
       revenueText: text3(props.legendRevenue, "") || `${budgetName} \xB7 ${revenueName}`,
       costText: text3(props.legendCost, "") || `${budgetName} \xB7 ${costName}`,
@@ -2483,6 +2805,16 @@
         dotFill: colorOf(props.targetDotFill, "#FFFFFF"),
         dotBorderColor: colorOf(props.targetDotBorderColor, "#C4314B"),
         dotBorderWidth: num(props.targetDotBorderWidth, 2, 0, 10)
+      },
+      zones: {
+        show: props.zonesShow === true,
+        mode: choice2(props.zonesMode, ["equal", "fields", "percent"], "equal"),
+        colorMode: choice2(props.zonesColorMode, ["auto", "custom"], "auto"),
+        baseColor: colorOf(props.zonesBaseColor, "#118DFF"),
+        reverseShades: props.zonesReverse === true,
+        count: Math.round(num(props.zonesCount, 3, 1, 5)),
+        colors: ZONE_COLORS2.map((fallback, index) => colorOf(props[`zone${index + 1}Color`], fallback)),
+        percents: [34, 33, 33, 0, 0].map((fallback, index) => num(props[`zone${index + 1}Percent`], fallback, 0, 100))
       },
       xAxis: {
         show: props.xShow !== false,
@@ -2536,12 +2868,13 @@
     if (cell.kind === "revenue" || cell.kind === "cost") {
       rows.push({ name: model.names.component, value: cell.kind === "revenue" ? style.revenueName : style.costName });
     }
-    const pairCount = (model.series || []).reduce((max, series) => Math.max(max, series.order + 1), 0);
+    if (cell.legend != null) rows.push({ name: model.names.legend || "Legend", value: cell.legend });
+    const pairCount = new Set((model.series || []).map((series) => series.order)).size;
     if (pairCount > 1) rows.push({ name: "Comparison", value: cell.seriesName || `Pair ${(cell.comparisonIndex || 0) + 1}` });
-    rows.push({ name: style.budgetText, value: shown(cell.budgetDisplay, cell.budget, cell.budgetFormat, model, locale) });
-    rows.push({ name: style.actualText, value: shown(cell.actualDisplay, cell.actual, cell.actualFormat, model, locale) });
+    rows.push({ name: cell.budgetName || style.budgetText, value: shown(cell.budgetDisplay, cell.budget, cell.budgetFormat, model, locale) });
+    rows.push({ name: cell.actualName || style.actualText, value: shown(cell.actualDisplay, cell.actual, cell.actualFormat, model, locale) });
     if (model.hasTarget) {
-      rows.push({ name: style.targetText || "Target", value: shown(cell.targetDisplay, cell.target == null ? null : cell.target, cell.targetFormat || cell.budgetFormat, model, locale) });
+      rows.push({ name: cell.targetName || style.targetText || "Target", value: shown(cell.targetDisplay, cell.target == null ? null : cell.target, cell.targetFormat || cell.budgetFormat, model, locale) });
     }
     if (cell.budget != null && cell.actual != null && cell.budget !== 0) {
       rows.push({ name: shareText, value: formatPercent(cell.actual / cell.budget, 1, locale) });
@@ -2616,6 +2949,13 @@
     let hash = 0;
     for (let index = 0; index < label.length; index += 1) hash = hash * 31 + label.charCodeAt(index) >>> 0;
     return GROUP_PALETTE[hash % GROUP_PALETTE.length];
+  }
+  function explicitColor(value) {
+    if (typeof value === "string" && value.trim()) return value;
+    if (value && typeof value === "object" && typeof value.color === "string" && value.color) {
+      return value.color;
+    }
+    return null;
   }
   function colorOf(value, fallback) {
     if (typeof value === "string" && value.trim()) return value;
@@ -2720,7 +3060,7 @@
           qMeasures: [],
           qSuppressMissing: true,
           qSuppressZero: false,
-          qInitialDataFetch: [{ qTop: 0, qLeft: 0, qWidth: 50, qHeight: 200 }]
+          qInitialDataFetch: [{ qTop: 0, qLeft: 0, qWidth: 60, qHeight: 166 }]
         },
         props: DEFAULT_PROPS
       },
@@ -2753,6 +3093,7 @@
           selectedKeys: /* @__PURE__ */ new Set(),
           handlers: {
             select: (cell, multi) => selectCell(api, cell, multi),
+            selectCategory: (cells, multi) => selectPoints(api, sharedPoints(cells), multi),
             clear: () => clearSelections(api),
             tooltip: (cell, x, y) => showTip(cell, model, style, text4(props.shareText, "% van jaarbegroting"), locale, x, y),
             hideTooltip: hideTip,
@@ -2801,6 +3142,17 @@
   }
   function selectCell(api, cell, toggle2) {
     const points = (cell.selectionId || {}).points || [];
+    selectPoints(api, points, toggle2);
+  }
+  function sharedPoints(cells) {
+    var _a;
+    const first = ((_a = cells[0] && cells[0].selectionId) == null ? void 0 : _a.points) || [];
+    return first.filter((point) => cells.every((cell) => {
+      const points = (cell.selectionId || {}).points || [];
+      return points.some((other) => other.dim === point.dim && other.elem === point.elem);
+    }));
+  }
+  function selectPoints(api, points, toggle2) {
     let chain = Promise.resolve();
     points.forEach((point) => {
       chain = chain.then(() => selectDimension(api, point.dim, point.elem, toggle2));

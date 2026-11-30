@@ -297,6 +297,15 @@ function paint(): void {
                 log.textContent = `selected ${cell.group} ${cell.period} ${cell.kind}`;
                 paint();
             },
+            selectCategory: cells => {
+                selected.clear();
+                cells.forEach(cell => {
+                    if (cell.selectionKey) selected.add(cell.selectionKey);
+                });
+                const label = cells[0] ? cells[0].period : "";
+                log.textContent = `selected category ${label} (${cells.length} bars)`;
+                paint();
+            },
             clear: () => {
                 selected.clear();
                 paint();
