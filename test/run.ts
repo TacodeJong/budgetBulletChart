@@ -485,6 +485,11 @@ const hStyle = { arrangement: "stack", columns: 0, legendPosition: "top", showYA
 const hFit = computeHorizontalLayout(3, 1, 1, hStyle, 800, 600, 80, 40, 0);
 assert.equal(hFit.plotHeight <= 220, true);
 assert.equal(hFit.plotHeight >= 110, true);
+assert.equal(hFit.width <= 800, true);
+assert.equal(hFit.height <= 600, true);
+const hSmall = computeHorizontalLayout(3, 1, 1, hStyle, 640, 160, 120, 80, 0);
+assert.equal(hSmall.width <= 640, true);
+assert.equal(hSmall.height <= 160, true);
 const hTallRows = computeHorizontalLayout(4, 1, 1, { ...hStyle, minPeriodWidth: 50, maxPlotHeight: 120 }, 800, 400, 80, 40, 0);
 assert.equal(hTallRows.plotHeight >= 200, true);
 

@@ -251,7 +251,6 @@ const BOTTOM = 12;
 const RIGHT = 16;
 const INNER_LEFT = 8;
 const LEGEND = 30;
-const SCROLLBAR = 12;
 const INSIDE_LABEL_MIN = 22;
 const POINTER_SIZE = 5;
 const AXIS_COLOR = "#605E5C";
@@ -351,14 +350,13 @@ export function computeLayout(periodCount: number, panelCount: number, style: Ch
     const legendRight = style.legendPosition === "right" ? legendWidth : 0;
     const minPlot = Math.max(40, style.minPlotHeight);
     const maxPlot = Math.max(minPlot, style.maxPlotHeight);
-    const viewportHeight = Math.max(200, height);
+    const viewportHeight = Math.max(1, height);
+    const viewportWidth = Math.max(1, width - legendRight);
     const fitted = (viewportHeight - legendTop - BOTTOM - legendBottom - (rows - 1) * GAP) / rows - panelHeader - axis;
     const plotHeight = Math.floor(clamp(fitted, minPlot, maxPlot));
     const panelHeight = panelHeader + plotHeight + axis;
     const panelsHeight = rows * panelHeight + (rows - 1) * GAP;
     const contentHeight = legendTop + panelsHeight + BOTTOM + legendBottom;
-    const scrollsDown = contentHeight > viewportHeight || viewportHeight > height;
-    const viewportWidth = Math.max(280, width - (scrollsDown ? SCROLLBAR : 0) - legendRight);
     const axisLeft = style.showYAxis ? Math.ceil(axisWidth) + 10 : INNER_LEFT;
     const repeatedAxisLeft = style.showYAxis && !style.sharedAxis ? axisLeft : INNER_LEFT;
     const firstLeft = legendLeft + axisLeft + sideMargins.left;
@@ -374,11 +372,10 @@ export function computeLayout(periodCount: number, panelCount: number, style: Ch
     }
     const panelsRight = firstLeft + columns * (plotWidth + panelRight) + (columns - 1) * otherLeft;
     const totalWidth = panelsRight + legendRight;
-    const scrollsAcross = totalWidth > width;
     const sideLegend = legendLeft > 0 || legendRight > 0;
     return {
         width: totalWidth,
-        height: Math.floor(Math.max(contentHeight, viewportHeight - (scrollsAcross ? SCROLLBAR : 0))),
+        height: Math.floor(contentHeight),
         columns,
         plotWidth,
         plotHeight,
@@ -512,6 +509,9 @@ export function renderChart(target: HTMLElement, input: RenderInput): void {
 function createRoot(target: HTMLElement, input: RenderInput, width: number, height: number): SVGSVGElement {
     const { style } = input;
     const scroll = el("div", "bva-scroll");
+    // Only enable the axes that actually overflow — avoids an empty white scrollbar gutter.
+    scroll.style.overflowX = width > input.width + 1 ? "auto" : "hidden";
+    scroll.style.overflowY = height > input.height + 1 ? "auto" : "hidden";
     const root = svg("svg", {
         width,
         height,
@@ -816,33 +816,45 @@ export function computeHorizontalLayout(periodCount: number, panelCount: number,
     const neededForCategories = Math.max(1, periodCount) * rowMin;
     const minPlot = Math.max(40, style.minPlotHeight);
     const maxPlot = Math.max(minPlot, style.maxPlotHeight);
-    const viewportHeight = Math.max(200, height);
+    const viewportHeight = Math.max(1, height);
+    const viewportWidth = Math.max(1, width);
     const fitted = (viewportHeight - legendTop - BOTTOM - legendBottom - (rows - 1) * GAP) / rows - panelHeader - axisHeight;
-    const plotHeight = Math.floor(Math.max(clamp(fitted, minPlot, maxPlot), neededForCategories));
+    // Shrink below minPlotHeight when the host is shorter, so a small visual does not force a scrollbar.
+    const heightFloor = fitted >= minPlot ? minPlot : 40;
+    const plotHeight = Math.floor(Math.max(neededForCategories, clamp(fitted, heightFloor, maxPlot)));
     const panelHeight = panelHeader + plotHeight + axisHeight;
     const panelsHeight = rows * panelHeight + (rows - 1) * GAP;
     const contentHeight = legendTop + panelsHeight + BOTTOM + legendBottom;
-    const scrollsDown = contentHeight > viewportHeight || viewportHeight > height;
-    const viewportWidth = Math.max(280, width - (scrollsDown ? SCROLLBAR : 0));
     const panelGap = GAP * 2;
     const available = (viewportWidth - legendLeft - legendRight - INNER_LEFT - columns * (labelArea + rightMargin) - (columns - 1) * panelGap) / columns;
-    const plotWidth = Math.floor(Math.max(available, 60));
-    const positions = [];
-    for (let index = 0; index < groups; index += 1) {
-        const column = index % columns;
-        const row = Math.floor(index / columns);
-        positions.push({
-            x: legendLeft + INNER_LEFT + labelArea + column * (labelArea + plotWidth + rightMargin + panelGap),
-            y: legendTop + row * (panelHeight + GAP)
-        });
+    // Never force a wider plot than the host offers — that creates an H-scrollbar, which then steals
+    // height and surfaces a V-scrollbar too.
+    let plotWidth = Math.floor(Math.max(40, available));
+    let positions = [];
+    const place = (widthForPlot: number) => {
+        const items = [];
+        for (let index = 0; index < groups; index += 1) {
+            const column = index % columns;
+            const row = Math.floor(index / columns);
+            items.push({
+                x: legendLeft + INNER_LEFT + labelArea + column * (labelArea + widthForPlot + rightMargin + panelGap),
+                y: legendTop + row * (panelHeight + GAP)
+            });
+        }
+        const right = legendLeft + INNER_LEFT + columns * (labelArea + widthForPlot + rightMargin) + (columns - 1) * panelGap;
+        return { items, totalWidth: right + legendRight };
+    };
+    let placed = place(plotWidth);
+    if (placed.totalWidth > viewportWidth && plotWidth > 40) {
+        plotWidth = Math.max(40, plotWidth - Math.ceil((placed.totalWidth - viewportWidth) / columns));
+        placed = place(plotWidth);
     }
-    const panelsRight = legendLeft + INNER_LEFT + columns * (labelArea + plotWidth + rightMargin) + (columns - 1) * panelGap;
-    const totalWidth = panelsRight + legendRight;
-    const scrollsAcross = totalWidth > width;
+    positions = placed.items;
+    const totalWidth = placed.totalWidth;
     const sideLegend = legendLeft > 0 || legendRight > 0;
     return {
         width: totalWidth,
-        height: Math.floor(Math.max(contentHeight, viewportHeight - (scrollsAcross ? SCROLLBAR : 0))),
+        height: Math.floor(contentHeight),
         columns,
         plotWidth,
         plotHeight,
@@ -851,7 +863,7 @@ export function computeHorizontalLayout(periodCount: number, panelCount: number,
         labelArea,
         rightMargin,
         axisHeight,
-        legendX: legendLeft ? 8 : legendRight ? panelsRight + 8 : INNER_LEFT,
+        legendX: legendLeft ? 8 : legendRight ? totalWidth - legendRight + 8 : INNER_LEFT,
         legendY: style.legendPosition === "bottom" ? legendTop + panelsHeight + 14 : sideLegend ? legendTop + panelHeader : 10,
         legendVertical: sideLegend,
         positions
