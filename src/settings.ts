@@ -25,6 +25,10 @@ const zoneModes = options(
     ["From Zones fields", "fields"],
     ["Fixed % of budget", "percent"]
 );
+const zoneColorModes = options(
+    ["Auto shades from one color", "auto"],
+    ["Custom color per zone", "custom"]
+);
 const legendPositions = options(["Top", "top"], ["Bottom", "bottom"], ["Left", "left"], ["Right", "right"], ["Off", "none"]);
 const MAX_ZONES = 5;
 const ZONE_COLORS = ["#F4B183", "#FFE699", "#A9D08E", "#9DC3E6", "#C5A0D5"];
@@ -646,10 +650,11 @@ class TargetCard extends formattingSettings.CompositeCard {
 
 export interface ZoneCardState {
     colors: string[];
-    names: string[];
     percents: number[];
     count: number;
     mode: string;
+    colorMode: string;
+    baseColor: string;
     show: boolean;
 }
 
@@ -657,13 +662,9 @@ class BudgetZonesCard extends formattingSettings.CompositeCard {
     public show = new formattingSettings.ToggleSwitch({ name: "show", displayName: "Split budget into zones", value: false });
     public mode = dropdown("mode", "Zone sizes", zoneModes, 0);
     public count = new formattingSettings.NumUpDown({ name: "count", displayName: "Number of zones", value: 3 });
-    public colors = ZONE_COLORS.map((value, index) => color(`zone${index + 1}Color`, `Zone ${index + 1} color`, value));
-    public names = Array.from({ length: MAX_ZONES }, (_, index) => new formattingSettings.TextInput({
-        name: `zone${index + 1}Name`,
-        displayName: `Zone ${index + 1} label`,
-        value: "",
-        placeholder: `Zone ${index + 1}`
-    }));
+    public colorMode = dropdown("colorMode", "Zone colors", zoneColorModes, 0);
+    public baseColor = color("baseColor", "Base color", "#118DFF");
+    public colors = ZONE_COLORS.map((value, index) => color(`zone${index + 1}Color`, `Zone ${index + 1}`, value));
     public percents = [34, 33, 33, 0, 0].map((value, index) => new formattingSettings.NumUpDown({
         name: `zone${index + 1}Percent`,
         displayName: `Zone ${index + 1} (%)`,
@@ -679,9 +680,9 @@ class BudgetZonesCard extends formattingSettings.CompositeCard {
             slices: [this.show, this.mode, this.count]
         }),
         new formattingSettings.Group({
-            name: "zonesAppearance",
-            displayName: "Colors and labels",
-            slices: this.colors.flatMap((slice, index) => [slice, this.names[index]])
+            name: "zonesColors",
+            displayName: "Colors",
+            slices: [this.colorMode, this.baseColor, ...this.colors]
         }),
         new formattingSettings.Group({
             name: "zonesPercents",
@@ -694,16 +695,18 @@ class BudgetZonesCard extends formattingSettings.CompositeCard {
     public applyVisibility(fieldCount: number): void {
         const shown = this.show.value;
         const mode = enumValue(this.mode.value) || "equal";
+        const colorMode = enumValue(this.colorMode.value) || "auto";
         this.mode.visible = shown;
         this.count.visible = shown && mode !== "fields";
         this.groups[1].visible = shown;
         this.groups[2].visible = shown && mode === "percent";
+        this.colorMode.visible = shown;
+        this.baseColor.visible = shown && colorMode === "auto";
         const active = shown
             ? (mode === "fields" ? Math.max(1, Math.min(MAX_ZONES, fieldCount || Number(this.count.value) || 3)) : Math.max(1, Math.min(MAX_ZONES, Math.round(Number(this.count.value) || 3))))
             : 0;
         this.colors.forEach((slice, index) => {
-            slice.visible = index < active;
-            this.names[index].visible = index < active;
+            slice.visible = shown && colorMode === "custom" && index < active;
             this.percents[index].visible = mode === "percent" && index < active;
         });
         if (shown && mode === "fields" && fieldCount === 0) {
@@ -717,9 +720,10 @@ class BudgetZonesCard extends formattingSettings.CompositeCard {
         return {
             show: this.show.value,
             mode: enumValue(this.mode.value) || "equal",
+            colorMode: enumValue(this.colorMode.value) || "auto",
+            baseColor: (this.baseColor.value && this.baseColor.value.value) || "#118DFF",
             count: Math.max(1, Math.min(MAX_ZONES, Math.round(Number(this.count.value) || 3))),
             colors: this.colors.map(slice => (slice.value && slice.value.value) || "#118DFF"),
-            names: this.names.map((slice, index) => (slice.value || "").trim() || `Zone ${index + 1}`),
             percents: this.percents.map(slice => Math.max(0, Number(slice.value) || 0))
         };
     }

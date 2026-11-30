@@ -199,9 +199,10 @@ const style: ChartStyle = {
     zones: {
         show: zonesOn,
         mode: zoneMode,
+        colorMode: (query.get("zoneColorMode") as "auto" | "custom") || "auto",
+        baseColor: query.get("zoneBase") || "#118DFF",
         count: zoneCount,
         colors: (query.get("zoneColors") || "#F4B183,#FFE699,#A9D08E,#9DC3E6,#C5A0D5").split(","),
-        names: (query.get("zoneNames") || "Laag,Midden,Hoog,Zone 4,Zone 5").split(","),
         percents: (query.get("zonePercents") || "34,33,33,0,0").split(",").map(Number)
     },
     budgetLabel: {

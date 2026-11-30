@@ -17,13 +17,15 @@ export type ChartOrientation = "vertical" | "horizontal";
 export type XAxisOrientation = "auto" | "horizontal" | "diagonal" | "vertical";
 export type XAxisLabelLength = "auto" | "full";
 export type ZoneMode = "equal" | "fields" | "percent";
+export type ZoneColorMode = "auto" | "custom";
 
 export interface ZoneStyle {
     show: boolean;
     mode: ZoneMode;
     count: number;
+    colorMode: ZoneColorMode;
+    baseColor: string;
     colors: string[];
-    names: string[];
     percents: number[];
 }
 
@@ -31,7 +33,6 @@ export interface ZoneBand {
     from: number;
     to: number;
     color: string;
-    name: string;
 }
 
 export interface LegendStyle {
@@ -670,10 +671,7 @@ function legendItems(model: BudgetModel, style: ChartStyle): LegendItem[] {
     const own = (custom: string | undefined, fallback: string) => custom && custom.trim() ? custom : fallback;
     const hidden = legend.hidden || {};
     const comparisonCount = comparisonPairCount(model);
-    const zoneLegend = zoneLegendItems(style, model);
-    const items: LegendItem[] = zoneLegend.length
-        ? zoneLegend
-        : model.legendValues && model.legendValues.length
+    const items: LegendItem[] = model.legendValues && model.legendValues.length
         ? model.legendValues.map((value, index) => ({ label: value.name, color: legendValueColor(style, value.name, index), budget: true }))
         : comparisonCount > 1 && style.colorBy !== "group"
         ? Array.from({ length: comparisonCount }, (_, index) => ({
@@ -693,17 +691,6 @@ function legendItems(model: BudgetModel, style: ChartStyle): LegendItem[] {
     }
     if (style.highlightOverrun && !hidden.overrun) items.push({ label: style.overrunText, color: style.overrunColor, budget: false });
     return items;
-}
-
-function zoneLegendItems(style: ChartStyle, model: BudgetModel): LegendItem[] {
-    const zones = style.zones;
-    if (!zones || !zones.show) return [];
-    const count = zoneCount(zones, model);
-    return Array.from({ length: count }, (_, index) => ({
-        label: zones.names[index] || model.zoneFieldNames?.[index] || `Zone ${index + 1}`,
-        color: zones.colors[index] || "#118DFF",
-        budget: true
-    }));
 }
 
 function drawLegend(root: SVGSVGElement, model: BudgetModel, style: ChartStyle, layout: Layout, legendWidth: number): void {
@@ -1851,6 +1838,23 @@ function zoneCount(zones: ZoneStyle, model?: BudgetModel): number {
     return Math.max(1, Math.min(5, zones.count));
 }
 
+/** Light → base shades along the bar (near zero is lightest). */
+export function shadeZoneColors(baseColor: string, count: number): string[] {
+    const n = Math.max(1, Math.min(5, count));
+    if (n === 1) return [baseColor];
+    return Array.from({ length: n }, (_, index) => {
+        const amount = 0.55 * (1 - index / (n - 1));
+        return mix(baseColor, "#FFFFFF", amount);
+    });
+}
+
+export function resolveZoneColors(zones: ZoneStyle, count: number): string[] {
+    if (zones.colorMode === "custom") {
+        return Array.from({ length: count }, (_, index) => zones.colors[index] || zones.baseColor || "#118DFF");
+    }
+    return shadeZoneColors(zones.baseColor || "#118DFF", count);
+}
+
 /** Build stacked bands along the budget axis for the value being drawn (full or highlight). */
 export function resolveZoneBands(cell: Pick<BudgetCell, "zones">, value: number, style: Pick<ChartStyle, "zones">, model?: BudgetModel): ZoneBand[] {
     const zones = style.zones;
@@ -1890,13 +1894,13 @@ export function resolveZoneBands(cell: Pick<BudgetCell, "zones">, value: number,
         edges = Array.from({ length: count }, (_, index) => absBudget * (index + 1) / count);
     }
 
+    const colors = resolveZoneColors(zones, edges.length);
     let from = 0;
     return edges.map((to, index) => {
         const band: ZoneBand = {
             from: sign * from,
             to: sign * to,
-            color: zones.colors[index] || "#118DFF",
-            name: zones.names[index] || model?.zoneFieldNames?.[index] || `Zone ${index + 1}`
+            color: colors[index] || "#118DFF"
         };
         from = to;
         return band;

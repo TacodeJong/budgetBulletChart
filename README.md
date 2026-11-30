@@ -13,7 +13,7 @@ Power BI custom visual for **annual budget versus year-to-date actuals**, with o
 - Rounded corners, beside/overlay actuals, target line or dot
 - Legend field for extra series coloring
 - Cross-highlight: partial bars and value labels at the highlighted ends
-- **Budget zones** — split the budget bar into colored bands (equal split, fixed %, or absolute thresholds via the optional Zones data well)
+- **Budget zones** — split the budget bar into colored bands (equal / fixed % / Zones fields); auto-shade from one color or set colors per zone (zones stay off the legend)
 
 ## Install
 

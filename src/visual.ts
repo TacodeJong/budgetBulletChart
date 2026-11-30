@@ -329,10 +329,6 @@ export class Visual implements IVisual {
         const budgetName = this.model.names.budget || "Budget";
         const actualName = this.model.names.actual || "Actual YTD";
         const zoneState = budgetZones.state();
-        const zoneNames = zoneState.names.map((name, index) => {
-            if (name && name !== `Zone ${index + 1}`) return name;
-            return this.model.zoneFieldNames?.[index] || name;
-        });
         return {
             orientation: this.settings.isHorizontal() ? "horizontal" : "vertical",
             arrangement: choice<Arrangement>(layout.arrangement.value, ["stack", "grid", "row"], "stack"),
@@ -431,9 +427,10 @@ export class Visual implements IVisual {
             zones: {
                 show: zoneState.show,
                 mode: choice(zoneState.mode, ["equal", "fields", "percent"], "equal"),
+                colorMode: choice(zoneState.colorMode, ["auto", "custom"], "auto"),
+                baseColor: zoneState.baseColor,
                 count: zoneState.count,
                 colors: zoneState.colors,
-                names: zoneNames,
                 percents: zoneState.percents
             },
             budgetLabel: {
